@@ -1,5 +1,8 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.core.ReplySelfGenerated
+import dev.jev.wechatmood.core.styleFingerprint
+
 /**
  * 从「我」的历史消息里统计说话习惯。
  *
@@ -57,13 +60,14 @@ object StyleAnalyzer {
     /** 媒体与引用占位不是我说的话：拿它们统计，会以为我的习惯是「一条 4 个字、没有标点」。 */
     private val PLACEHOLDER = Regex("^【(图片|表情|语音[^】]*|合并转发[^】]*|名片|视频|小视频|位置|类型\\d+)】")
 
-    fun analyze(messages: List<ReplyMessage>): StyleProfile? =
-        analyzeTexts(messages.filter { it.speaker == "我" }.map { it.text })
+    fun analyze(messages: List<ReplyMessage>, exclude: Set<String> = emptySet()): StyleProfile? =
+        analyzeTexts(messages.filter { it.speaker == "我" }.map { it.text }, exclude)
 
     /** 只看真实文字；图片/表情/语音/合并转发的占位和引用占位都不进统计与样例。 */
-    fun analyzeTexts(texts: List<String>): StyleProfile? {
+    fun analyzeTexts(texts: List<String>, exclude: Set<String> = emptySet()): StyleProfile? {
         val mine = texts.map { it.trim() }
             .filter { it.isNotEmpty() && it.length <= 200 && !it.startsWith("【引用") && !PLACEHOLDER.containsMatchIn(it) }
+            .filter { exclude.isEmpty() || styleFingerprint(it) !in exclude }
         if (mine.size < MIN_MESSAGES) return null
         val lengths = mine.map { it.codePointCount(0, it.length) }.sorted()
         val median = lengths[lengths.size / 2]
@@ -122,23 +126,25 @@ object StyleAnalyzer {
 /** 同一会话的画像只在内存里复用，消息集合变化才重算。 */
 object StyleProfileCache {
     private const val LIMIT = 32
-    private data class Entry(val size: Int, val lastId: Long, val profile: StyleProfile?)
+    private data class Entry(val size: Int, val lastId: Long, val version: Int, val profile: StyleProfile?)
     private val cache = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) = size > LIMIT
     }
 
-    fun of(talker: String, messages: List<ReplyMessage>): StyleProfile? =
-        ofTexts(talker, messages.filter { it.speaker == "我" }.map { it.text })
+    fun of(talker: String, messages: List<ReplyMessage>, exclude: Set<String> = emptySet()): StyleProfile? =
+        ofTexts(talker, messages.filter { it.speaker == "我" }.map { it.text }, exclude)
 
-    fun ofTexts(talker: String, texts: List<String>): StyleProfile? {
+    fun ofTexts(talker: String, texts: List<String>, exclude: Set<String> = emptySet()): StyleProfile? {
         if (talker.isBlank()) return null
         val mine = texts.filter { it.isNotBlank() }
         val lastId = mine.lastOrNull()?.hashCode()?.toLong() ?: 0
+        // 剔除规则变了（用户又填入了一条候选）也要重算，不能沿用旧画像。
+        val version = ReplySelfGenerated.version * 31 + exclude.size
         synchronized(cache) {
-            cache[talker]?.let { if (it.size == mine.size && it.lastId == lastId) return it.profile }
+            cache[talker]?.let { if (it.size == mine.size && it.lastId == lastId && it.version == version) return it.profile }
         }
-        val profile = StyleAnalyzer.analyzeTexts(mine)
-        synchronized(cache) { cache[talker] = Entry(mine.size, lastId, profile) }
+        val profile = StyleAnalyzer.analyzeTexts(mine, exclude)
+        synchronized(cache) { cache[talker] = Entry(mine.size, lastId, version, profile) }
         return profile
     }
 

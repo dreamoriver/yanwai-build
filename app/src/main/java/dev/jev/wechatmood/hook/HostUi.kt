@@ -72,9 +72,7 @@ class HostUi(private val activity: Activity) {
             },
             onStats = { showStats() },
             onFacts = { RelationArchiveUi(activity, current).show() },
-            onTodos = { RelationTodoUi(activity, current).show() },
-            onDigests = { DigestHistoryUi(activity, current).show() },
-            onTemperature = { RelationTemperatureUi(activity, current).show() }).show()
+            onTodos = { RelationTodoUi(activity, current).show() }).show()
     }
     /**
      * 协程体里直接读历史库、建统计界面，异常不能交给线程默认处理器：那会把微信进程带崩。

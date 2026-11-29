@@ -33,6 +33,11 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
     private val theme = kit.theme
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val listContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    /** 原来「关系温度」页里那两句话，并进这里：悬着几件、过期几件、本周几件。 */
+    private val relationText: TextView = theme.label("", ReplyMetrics.TEXT_CAPTION, theme.muted).apply {
+        setPadding(0, theme.dp(4), 0, 0)
+    }
+
     private val statusText: TextView = theme.label("", ReplyMetrics.TEXT_CAPTION, theme.muted).apply {
         setPadding(0, theme.dp(4), 0, 0)
         visibility = View.GONE
@@ -53,6 +58,7 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
         ).apply {
             setPadding(0, theme.dp(4), 0, theme.dp(8))
         })
+        column.addView(relationText)
         column.addView(statusText)
         val scroll = PanelMaxScroll(activity, (activity.resources.displayMetrics.heightPixels * 0.6f).toInt()).apply {
             addView(listContainer)
@@ -116,6 +122,19 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
         scope.launch { load(key) }
     }
 
+    /** 口径与原来「关系温度」一致：只算带时间的未完成条目。 */
+    private fun updateRelationLine() {
+        val now = System.currentTimeMillis()
+        val timed = items.filter { it.isOpen && it.isTimed && it.occurredAt > 0 }
+        val overdue = timed.count { FactTimes.overdue(it.occurredAt, now) }
+        val week = timed.count { dev.jev.wechatmood.reply.RelationTemperature.inWeek(it.occurredAt, now) }
+        val parts = ArrayList<String>(3)
+        parts += if (timed.isEmpty()) "没有悬着的约定" else timed.size.toString() + " 条没落地"
+        if (overdue > 0) parts += "已过期 " + overdue
+        if (week > 0) parts += "本周 " + week
+        relationText.text = parts.joinToString(" · ")
+    }
+
     private suspend fun load(key: ReplyContactKey) {
         val loaded = runCatching { withContext(Dispatchers.IO) { RelationFactBridge.loadAll(activity, key) } }
             .getOrElse { error ->
@@ -132,6 +151,7 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
     }
 
     private fun render() {
+        updateRelationLine()
         val group = talker?.endsWith("@chatroom") == true
         listContainer.removeAllViews()
         val now = System.currentTimeMillis()

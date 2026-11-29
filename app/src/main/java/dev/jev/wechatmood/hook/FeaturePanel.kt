@@ -30,12 +30,9 @@ internal class FeaturePanel(
     private val onStats: () -> Unit,
     private val onFacts: () -> Unit,
     private val onTodos: () -> Unit,
-    private val onDigests: () -> Unit,
-    private val onTemperature: () -> Unit,
 ) {
     private val kit = PanelKit(activity)
     private val theme = kit.theme
-    private var relationBadge: TextView? = null
 
     private fun badgeView(): TextView = theme.label("", ReplyMetrics.TEXT_CAPTION, theme.accent, bold = true).apply {
         setPadding(theme.dp(7), theme.dp(2), theme.dp(7), theme.dp(2))
@@ -79,12 +76,21 @@ internal class FeaturePanel(
             }
         ).apply { setPadding(0, theme.dp(4), 0, theme.dp(12)) })
 
-        val card = card()
+        val group = talker?.endsWith("@chatroom") == true
+        val current = talker
+        val factsBadge = badgeView()
+        val todosBadge = badgeView()
+
+        // 第一层只放「这个聊天」的两件常事，其余全部收进下面的折叠。
+        // 以前是 面板 → 关系 → 功能 三层，找一个东西要先想清楚它在哪个夹层里，
+        // 那才是「内容太多」的来源：项数不多，是层级多。
+        val main = card()
         var first = true
-        fun row(title: String, subtitle: String, action: () -> Unit, badge: TextView? = null) {
-            if (!first) card.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
-            card.addView(kit.listRow(title, subtitle, badgeView = badge) {
-                dialog.dismiss()
+        // keep：子面板盖在这一层上面，关掉子面板就回到这里；只有切回回复抽屉时才销毁。
+        fun mainRow(title: String, subtitle: String, action: () -> Unit, badge: TextView? = null, keep: Boolean = true) {
+            if (!first) main.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
+            main.addView(kit.listRow(title, subtitle, badgeView = badge) {
+                if (!keep) dialog.dismiss()
                 action()
             }, LinearLayout.LayoutParams(-1, -2))
             first = false
@@ -92,90 +98,109 @@ internal class FeaturePanel(
 
         if (replyAvailable) {
             // 找话题不另开一行：抽屉里本来就有「找找话题」按钮，两个入口进同一个地方只会让人犯嘀咕。
-            row("帮我回", "生成 3–5 条候选，找话题也在里面", onReply)
+            mainRow("帮我回", "生成 3–5 条候选，找话题也在里面", onReply, keep = false)
         }
-        if (talker != null) {
-            row(if (talker.endsWith("@chatroom")) "群聊统计" else "聊天统计",
-                "消息量、活跃成员与时段", onStats)
+        if (factsAvailable && current != null) {
+            mainRow(if (group) "群待办" else "待办", "带时间的约定与重要日期", onTodos, todosBadge)
+            mainRow(if (group) "群聊纪要" else "关系档案", "整理过的事实，可移出或补一条", onFacts, factsBadge)
         }
-        // 跨会话的两件事放在第一层：它们不属于「当前这个人」，混进关系二级会让人以为只搜这个聊天。
-        row("待回消息", "对方最后一条还没接的会话，按最久没回排", {
-            ConversationInboxUi(activity, null).show()
-        })
-        row("话术片段", "常用表态存本机，点一下就复制", { SnippetUi(activity).show() })
-        if (factsAvailable) {
-            val badge = badgeView()
-            relationBadge = badge
-            row("关系", "档案、待办、温度、总览与时间线", { showRelationSheet() }, badge)
+        if (main.childCount > 0) body.addView(main, LinearLayout.LayoutParams(-1, -2))
+
+        // 折叠区：原来的「关系」二级页整层搬到这里，跨会话的两项单独标出来。
+        // 注意：这里不能给 more 自己设 GONE。折叠开关现在控制的是外层 moreContainer，
+        // 卡片自己再 GONE 一次，展开后就只剩后面单独成卡的「跨所有会话」（2.9.293 实测踩过）。
+        val more = card()
+        var firstMore = true
+        fun moreRow(title: String, subtitle: String, action: () -> Unit) {
+            if (!firstMore) more.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
+            more.addView(kit.listRow(title, subtitle) {
+                action()
+            }, LinearLayout.LayoutParams(-1, -2))
+            firstMore = false
         }
-        body.addView(card, LinearLayout.LayoutParams(-1, -2))
+
+        if (current != null) {
+            moreRow(if (group) "群聊统计" else "聊天统计", "消息量、活跃成员与时段", onStats)
+        }
+        if (factsAvailable && current != null) {
+            // 关系温度已并入「待办」页顶部：它只有「悬着的约定 / 上次联系」两句话，
+            // 单独开一页太薄，和待办本来就是同一批数据。
+            // 历史纪要并入关系时间线：两边查的是同一批 digest，时间线里点「纪要」那一条就能看全文。
+            moreRow("关系时间线", "这个聊天的档案、纪要与情绪按时间排", { RelationTimelineUi(activity, current).show() })
+            // 状态直接写在副标题里：不点进去也知道关口吻画像了没有。
+            val styleOn = dev.jev.wechatmood.core.ModulePrefs.styleProfileEnabled()
+            moreRow("说话习惯", "口吻画像 · " + if (styleOn) "已开启" else "已关闭", {
+                StyleProfileUi(activity, current).show()
+            })
+        }
+        // 「全部会话」原来是一行绿色分组标题，夹在卡片中间太抢眼，像突然冒出第二个标题。
+        // 改成独立小卡片 + 灰色说明：跨会话的东西本来就该跟当前聊天的分开摆。
+        var globalCard: LinearLayout? = null
+        run {
+            val g = card()
+            var firstGlobal = true
+            fun globalRow(title: String, subtitle: String, action: () -> Unit, keep: Boolean = true) {
+                if (!firstGlobal) g.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
+                g.addView(kit.listRow(title, subtitle) {
+                    if (!keep) dialog.dismiss()
+                    action()
+                }, LinearLayout.LayoutParams(-1, -2))
+                firstGlobal = false
+            }
+            // 待回消息本来就是跨会话的：放在「这个聊天」的工具堆里会让人以为是当前这一个。
+            // 它点一行会跳到别的聊天，所以面板要先关掉，否则会盖在聊天页上。
+            globalRow("待回消息", "对方最后一条还没接的会话，按最久没回排", {
+                ConversationInboxUi(activity, null).show()
+            }, keep = false)
+            if (factsAvailable) {
+                globalRow("关系总览", "所有会话的待办按到期时间排", { RelationOverviewUi(activity).show() })
+                globalRow("搜档案与纪要", "跨所有会话找一句话，点一下复制", { GlobalSearchUi(activity).show() })
+            }
+            globalCard = g
+        }
+
+        val moreContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+        // 和下面那张「跨所有会话」形成对照：这里是只作用于当前这个聊天的工具。
+        moreContainer.addView(kit.caption(if (group) "本次群聊 · 只作用于这个群" else "本次私聊 · 只作用于这个人").apply {
+            setPadding(0, 0, 0, theme.dp(6))
+        }, LinearLayout.LayoutParams(-1, -2))
+        moreContainer.addView(more, LinearLayout.LayoutParams(-1, -2))
+        globalCard?.let { g ->
+            moreContainer.addView(kit.caption("跨所有会话").apply {
+                setPadding(0, theme.dp(10), 0, theme.dp(4))
+            }, LinearLayout.LayoutParams(-1, -2))
+            moreContainer.addView(g, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        var moreExpanded = false
+        val moreToggle = theme.label("更多工具 ▾", ReplyMetrics.TEXT_BODY, theme.accent, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, theme.dp(10), 0, theme.dp(10))
+            setOnClickListener {
+                moreExpanded = !moreExpanded
+                // 展开时把首屏那两张卡收起：两段内容叠起来会超过屏幕，
+                // 底部的「关闭」就被挤出去了（2.9.296 实测）。
+                if (main.childCount > 0) {
+                    main.visibility = if (moreExpanded) android.view.View.GONE else android.view.View.VISIBLE
+                }
+                moreContainer.visibility = if (moreExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                text = if (moreExpanded) "收起 ▴" else "更多工具 ▾"
+            }
+        }
+        body.addView(moreToggle, LinearLayout.LayoutParams(-1, -2))
+        body.addView(moreContainer, LinearLayout.LayoutParams(-1, -2))
 
         body.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
         present(dialog, body, layer)
-        if (factsAvailable) {
-            refreshBadge(layer) { setBadge(relationBadge, it.timed) }
-        }
-    }
-
-    /**
-     * 关系的二级页：上面只放这个聊天，下面单独标出「全部会话」。
-     * 第一层不再出现「总览」「时间线」这些全局入口，名字和当前聊天混在一起看不清。
-     */
-    private fun showRelationSheet() {
-        val current = talker ?: return
-        val group = current.endsWith("@chatroom")
-        val dialog = Dialog(activity)
-        val layer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val body = body()
-        body.addView(kit.heading("关系"))
-        body.addView(kit.caption("先在「这个聊天」里找，跨会话的放在下面").apply {
-            setPadding(0, theme.dp(4), 0, theme.dp(10))
-        })
-
-        val card = card()
-        var first = true
-        fun row(title: String, subtitle: String, action: () -> Unit, badge: TextView? = null) {
-            if (!first) card.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
-            card.addView(kit.listRow(title, subtitle, badgeView = badge) {
-                dialog.dismiss()
-                action()
-            }, LinearLayout.LayoutParams(-1, -2))
-            first = false
-        }
-
-        body.addView(kit.sectionLabel("这个聊天"))
-        val factsBadge = badgeView()
-        val todosBadge = badgeView()
-        row(if (group) "群聊纪要" else "关系档案", "整理过的事实，可移出或补一条", onFacts, factsBadge)
-        row(if (group) "群待办" else "待办", "带时间的约定与重要日期", onTodos, todosBadge)
-        row("关系温度", "久未联系、悬着的约定与本周要处理", onTemperature)
-        row("历史纪要", "存下来的 AI 转述，可回看或转成待办", onDigests)
-        row("关系时间线", "这个聊天的档案、纪要与情绪按时间排", { RelationTimelineUi(activity, current).show() })
-        row("说话习惯", "模型参考的口吻画像，可看统计和原话示例", { StyleProfileUi(activity, current).show() })
-        body.addView(card, LinearLayout.LayoutParams(-1, -2))
-
-        body.addView(kit.sectionLabel("全部会话"))
-        val global = card()
-        var firstGlobal = true
-        fun globalRow(title: String, subtitle: String, action: () -> Unit) {
-            if (!firstGlobal) global.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
-            global.addView(kit.listRow(title, subtitle) {
-                dialog.dismiss()
-                action()
-            }, LinearLayout.LayoutParams(-1, -2))
-            firstGlobal = false
-        }
-        globalRow("关系总览", "所有会话的待办按到期时间排", { RelationOverviewUi(activity).show() })
-        globalRow("搜档案与纪要", "跨所有会话找一句话，点一下复制", { GlobalSearchUi(activity).show() })
-        body.addView(global, LinearLayout.LayoutParams(-1, -2))
-
-        body.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
-        present(dialog, body, layer)
-        refreshBadge(layer) { badge ->
-            setBadge(factsBadge, badge.open)
-            setBadge(todosBadge, badge.timed)
+        if (factsAvailable && current != null) {
+            refreshBadge(layer) { badge ->
+                setBadge(todosBadge, badge.timed)
+                setBadge(factsBadge, badge.open)
+            }
         }
     }
 
@@ -191,7 +216,15 @@ internal class FeaturePanel(
     }
 
     private fun present(dialog: Dialog, body: LinearLayout, layer: CoroutineScope) {
-        dialog.setContentView(body)
+        // 兜底：小屏上内容仍可能超过屏幕。套一层滚动，至少「关闭」能滚出来，
+        // 不会只露一小截卡在屏幕下沿。
+        val scroll = android.widget.ScrollView(activity).apply {
+            // 内容少于屏幕时不要拉伸，否则面板圆角背景会被拉到整屏高。
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(body, LinearLayout.LayoutParams(-1, -2))
+        }
+        dialog.setContentView(scroll)
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             setGravity(Gravity.BOTTOM)

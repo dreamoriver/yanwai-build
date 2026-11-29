@@ -627,7 +627,20 @@ class ReplyHostUi(private val activity: Activity,
                     clipboard.setPrimaryClip(ClipData.newPlainText(DRAFT_LABEL, previous))
                 }
             }
-            input.setText(text)
+            val filled = runCatching { input.setText(text) }
+            if (filled.isFailure) {
+                // 编辑器被回收、输入框类型变了：别静默失败，至少把话术留在剪贴板里。
+                MoodLog.w("REPLY_FILL_FAILED " + (filled.exceptionOrNull()?.javaClass?.simpleName ?: "?") +
+                    " len=" + text.length)
+                toast("填字失败，已复制到剪贴板")
+                runCatching {
+                    (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newPlainText("言外回复建议", text))
+                }
+                return
+            }
+            // 真正写进聊天框才算「言外生成的」：复制出去的正文没有发出去，统计里也不会出现。
+            dev.jev.wechatmood.core.ReplySelfGenerated.mark(text)
             // 输入框可能带长度过滤，setText 之后实际长度会变短，定位要按读回来的长度算。
             input.setSelection(minOf(text.length, input.text?.length ?: 0))
             input.requestFocus()
@@ -1281,7 +1294,7 @@ class ReplyHostUi(private val activity: Activity,
                 }
                 parts.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
             }
-            reason.text = result?.suggestion?.reason.orEmpty()
+            reason.text = judgeText(result?.suggestion)
             reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
             if (reason.text.isBlank()) reason.visibility = View.GONE
             reasonToggle.text = if (reason.visibility == View.VISIBLE) "收起理由 ▴" else if (batch != null) "为什么聊这个 ▾" else "为什么这样回 ▾"
@@ -1867,4 +1880,15 @@ class ReplyHostUi(private val activity: Activity,
         visit(root, 0)
     }
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+
+    /** 理由 + 两句判断拼进同一个折叠区：模型给不出判断就不多占行，也不补默认文案。 */
+    private fun judgeText(suggestion: dev.jev.wechatmood.reply.ReplySuggestion?): String {
+        if (suggestion == null) return ""
+        val lines = ArrayList<String>(3)
+        if (suggestion.reason.isNotBlank()) lines += suggestion.reason
+        if (suggestion.state.isNotBlank()) lines += "对方可能在：" + suggestion.state
+        if (suggestion.stopWhen.isNotBlank()) lines += "什么情况该停：" + suggestion.stopWhen
+        return lines.joinToString("\n\n")
+    }
+
 }

@@ -39,7 +39,7 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
         val root = kit.root()
         val column = kit.content(root)
         column.addView(kit.heading("关系时间线"))
-        column.addView(kit.caption("档案、纪要和情绪按时间排在一起，只读本机记录").apply {
+        column.addView(kit.caption("档案、纪要和情绪按时间排在一起；点「纪要」那一条看全文、转待办").apply {
             setPadding(0, theme.dp(4), 0, theme.dp(8))
         })
         val scroll = PanelMaxScroll(activity, (activity.resources.displayMetrics.heightPixels * 0.62f).toInt()).apply {
@@ -157,7 +157,14 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
                 lastDay = day
             }
             val time = if (FactTimes.hasClock(entry.at)) FactTimes.formatLocal(entry.at, "HH:mm") else "全天"
-            val row = kit.listRow(entry.text, entry.label + " · " + time, arrow = false) { }
+            // 纪要在时间线里只有一行摘要，全文入口就在这里：点「纪要」那一行打开。
+            val row = if (entry.label.startsWith("纪要")) {
+                kit.listRow(entry.text, entry.label + " · " + time) {
+                    talker?.let { DigestHistoryUi(activity, it).show() }
+                }
+            } else {
+                kit.listRow(entry.text, entry.label + " · " + time, arrow = false) { }
+            }
             listContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(2) })
         }
         // 纪要是时间线的一路来源，读失败就明说这一段缺了，别让人以为这个人从来没转述过。

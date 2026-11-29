@@ -16,7 +16,8 @@ import kotlin.coroutines.resumeWithException
 /** [kind] 只影响用量统计的归类，默认按「回复」算。 */
 class ReplyHttpClient(private val client: Call.Factory = HttpClients.shared.newBuilder()
     .connectTimeout(15, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS)
-    .readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build(),
+    // 90/120 秒太长了：模型慢的时候用户只是在干等，界面上看不到任何进展。
+    .readTimeout(60, TimeUnit.SECONDS).callTimeout(75, TimeUnit.SECONDS).build(),
     private val kind: String = UsageKind.REPLY) {
     suspend fun generate(settings: ReplySettings, context: ReplyContext, draft: String, direction: String,
         knowledge: String, previous: String = "", focusMessageId: Long? = null,
@@ -55,28 +56,46 @@ class ReplyHttpClient(private val client: Call.Factory = HttpClients.shared.newB
 
     internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, parse: (String) -> T,
         onPartial: ((String) -> Unit)? = null, imageFallback: Boolean = true,
-        kind: String = this.kind): T =
-        try {
-            once(settings, payload, parse, onPartial, kind)
-        } catch (error: IllegalStateException) {
-            // 输出被截断说明 max_tokens 不够，放宽上限重试一次，比让用户手动点重试好。
-            if (error.message?.contains("截断") == true) {
-                once(settings, JSONObject(payload.toString()).put("max_tokens", 2400), parse, onPartial, kind)
-            } else if (imageFallback && hasImage(payload)) {
-                // 图片必须最先回退：若先去掉 response_format / stream_options，重试仍带着图片，
-                // 再失败就直接抛错，纯文本兜底永远走不到。
-                MoodLog.w("REPLY_FALLBACK_TEXT 模型不接受图片，已回退纯文本：${error.message?.take(60)}")
-                once(settings, withoutImage(payload), parse, onPartial, kind)
-            } else if (payload.has("response_format")) {
-                // 一些服务不支持 response_format，会直接 400；去掉再试。
-                MoodLog.w("RESPONSE_FORMAT_UNSUPPORTED 去掉 response_format 重试")
-                once(settings, JSONObject(payload.toString()).apply { remove("response_format") }, parse, onPartial, kind)
-            } else if (payload.has("stream_options")) {
-                // 一些网关不认 stream_options，直接 400；去掉参数再试，不影响回复本身。
-                MoodLog.w("REPLY_STREAM_OPTIONS_UNSUPPORTED 去掉 stream_options 重试")
-                once(settings, JSONObject(payload.toString()).apply { remove("stream_options") }, parse, onPartial, kind)
-            } else throw error
+        kind: String = this.kind): T {
+        var netRetried = false
+        while (true) {
+            try {
+                return once(settings, payload, parse, onPartial, kind)
+            } catch (error: IllegalStateException) {
+                val message = error.message.orEmpty()
+                // 网络层根本没拿到响应：重试一次不会重复计费（retryOnConnectionFailure 已关）。
+                // 只认「连接超时」：这一条确定没拿到响应。"读取回复失败" 可能是服务端已经
+                // 返回并计费、只是本地解析或读流失败，重发会让用户被扣两次。
+                if (!netRetried && message.contains("连接超时")) {
+                    netRetried = true
+                    MoodLog.w("REPLY_NET_RETRY 网络层失败，稍后重试一次：" + message.take(40))
+                    kotlinx.coroutines.delay(800)
+                    continue
+                }
+                // 输出被截断说明 max_tokens 不够，放宽上限重试一次，比让用户手动点重试好。
+                if (message.contains("截断")) {
+                    return once(settings, JSONObject(payload.toString()).put("max_tokens", 2400), parse, onPartial, kind)
+                }
+                if (imageFallback && hasImage(payload)) {
+                    // 图片必须最先回退：若先去掉 response_format / stream_options，重试仍带着图片，
+                    // 再失败就直接抛错，纯文本兜底永远走不到。
+                    MoodLog.w("REPLY_FALLBACK_TEXT 模型不接受图片，已回退纯文本：" + message.take(60))
+                    return once(settings, withoutImage(payload), parse, onPartial, kind)
+                }
+                if (payload.has("response_format")) {
+                    // 一些服务不支持 response_format，会直接 400；去掉再试。
+                    MoodLog.w("RESPONSE_FORMAT_UNSUPPORTED 去掉 response_format 重试")
+                    return once(settings, JSONObject(payload.toString()).apply { remove("response_format") }, parse, onPartial, kind)
+                }
+                if (payload.has("stream_options")) {
+                    // 一些网关不认 stream_options，直接 400；去掉参数再试，不影响回复本身。
+                    MoodLog.w("REPLY_STREAM_OPTIONS_UNSUPPORTED 去掉 stream_options 重试")
+                    return once(settings, JSONObject(payload.toString()).apply { remove("stream_options") }, parse, onPartial, kind)
+                }
+                throw error
+            }
         }
+    }
 
     private fun hasImage(payload: JSONObject): Boolean {
         val messages = payload.optJSONArray("messages") ?: return false

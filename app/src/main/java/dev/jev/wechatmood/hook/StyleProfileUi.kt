@@ -49,6 +49,23 @@ internal class StyleProfileUi(private val activity: Activity, private val talker
         val root = kit.root()
         val column = kit.content(root)
         column.addView(kit.heading("说话习惯"))
+        // 开关只管「生成时要不要参考」；统计和展示照旧，关掉不影响已经算出来的画像。
+        // 用 Switch 而不是 CheckBox：自绘主题下 CheckBox 的按钮会被系统主题染色，
+        // 在这套面板里被拉成一条压住文字的绿条（2.9.291 实测）。项目内其它面板统一用 Switch。
+        val styleSwitch = android.widget.Switch(activity).apply {
+            // 不写 text = ...：外层若有同名 val 会被解析成它，统一用 setText。
+            setText("生成时参考这段说话习惯")
+            isChecked = dev.jev.wechatmood.core.ModulePrefs.styleProfileEnabled()
+            textSize = ReplyMetrics.TEXT_BODY
+            setTextColor(theme.ink)
+            minimumHeight = theme.dp(ReplyMetrics.TAP)
+            setPadding(0, theme.dp(4), 0, theme.dp(4))
+            setOnCheckedChangeListener { _, checked ->
+                dev.jev.wechatmood.core.ModulePrefs.setStyleProfileEnabled(checked)
+                dev.jev.wechatmood.core.MoodLog.i("STYLE_UI_TOGGLE enabled=" + checked)
+            }
+        }
+        column.addView(styleSwitch, LinearLayout.LayoutParams(-1, -2))
         column.addView(kit.caption(
             "从你在这个聊天最近最多 200 条自己发的文字统计，只算字面和标点，不存聊天原文")
             .apply { setPadding(0, theme.dp(4), 0, theme.dp(8)) })
@@ -96,7 +113,7 @@ internal class StyleProfileUi(private val activity: Activity, private val talker
         }
         // 图片、表情、语音、合并转发的占位和引用占位由 analyzeTexts 内部剔除，
         // 这里只需要把「我」的文字原样传进去，不在界面层再写一套过滤规则。
-        val analyzed = texts?.let { StyleAnalyzer.analyzeTexts(it) }
+        val analyzed = texts?.let { StyleAnalyzer.analyzeTexts(it, dev.jev.wechatmood.core.ReplySelfGenerated.snapshot()) }
         MoodLog.i("STYLE_UI_LOAD texts=" + (texts?.size ?: -1) + " kept=" + (analyzed?.messageCount ?: -1) +
             " anchor=" + (page != null) + " talker=" + talker.hashCode())
         when {

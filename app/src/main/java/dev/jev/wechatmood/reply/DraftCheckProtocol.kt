@@ -39,7 +39,7 @@ object DraftCheckProtocol {
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String,
         relationship: ReplyRelationship, customRelationship: String = "", image: String? = null): JSONObject {
         val custom = relationship.customValue(customRelationship)
-        val style = StyleProfileCache.of(context.talker, context.messages)
+        val style = StyleProfileCache.of(context.talker, context.messages, dev.jev.wechatmood.core.ReplySelfGenerated.snapshot())
         val evidence = JSONObject()
             .put("relationship", JSONObject().put("id", relationship.id).put("label", relationship.displayLabel(custom)))
             .put("my_style", style?.summary() ?: JSONObject.NULL)

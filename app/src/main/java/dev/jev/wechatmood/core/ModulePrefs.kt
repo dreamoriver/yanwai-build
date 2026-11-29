@@ -18,6 +18,7 @@ object ModulePrefs {
     const val KEY_RELATION_FACT_LIMIT = "relation_fact_limit"
     const val KEY_RELATION_FACT_INCREMENTAL = "relation_fact_incremental"
     const val KEY_RELATION_SHOW_UPDATED = "relation_show_updated"
+    const val KEY_STYLE_PROFILE_ENABLED = "style_profile_enabled"
     val RELATION_FACT_LIMIT_VALUES = intArrayOf(30, 50)
     const val RELATION_FACT_LIMIT_DEFAULT = 50
     private const val LOCAL_REPLY_FILE = "yanwai_reply_local"
@@ -236,6 +237,15 @@ object ModulePrefs {
 
     fun setRelationShowUpdated(value: Boolean): Boolean = runCatching {
         localPrefs()?.edit()?.putBoolean(KEY_RELATION_SHOW_UPDATED, value)?.commit() ?: false
+    }.getOrDefault(false)
+
+    /** 口吻画像是否注入提示词。关掉后仍然统计和展示，只是不再参与生成。 */
+    fun styleProfileEnabled(): Boolean = runCatching {
+        localPrefs()?.getBoolean(KEY_STYLE_PROFILE_ENABLED, true) ?: true
+    }.getOrDefault(true)
+
+    fun setStyleProfileEnabled(value: Boolean): Boolean = runCatching {
+        localPrefs()?.edit()?.putBoolean(KEY_STYLE_PROFILE_ENABLED, value)?.commit() ?: false
     }.getOrDefault(false)
 
     fun report(status: String) = bridge.report(status)

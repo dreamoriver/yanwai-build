@@ -1027,6 +1027,13 @@ object ReplyDatabaseHistory {
 
     private fun previewOf(type: Int, content: String): String {
         val text = content.trim().replace('\n', ' ').replace('\r', ' ')
+        // 有些 appmsg 变体（群公告、接龙、小程序卡片）的 type 不是 49，content 却是整段 XML；
+        // 群聊里前面还常带「wxid:」前缀。直接把标记语言原文截给用户看，比占位更糟。
+        if (MARKUP.containsMatchIn(text)) {
+            val title = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</title>", RegexOption.DOT_MATCHES_ALL)
+                .find(text)?.groupValues?.getOrNull(1)?.trim()?.takePoints(40)
+            return if (!title.isNullOrBlank()) "【分享】" + title else "【链接或卡片】"
+        }
         return when (type) {
             1 -> text.takePoints(60).ifBlank { "【空消息】" }
             3 -> "【图片】"
@@ -1042,6 +1049,11 @@ object ReplyDatabaseHistory {
     }
 
     private val SYSTEM_TYPES = setOf(10000, 10002, 10003, 10004)
+
+    /** content 是不是一段标记语言：命中就不用原样展示。 */
+    // 认「<?xml」「<msg>」「<appmsg>」这些带标签边界的形态：原来写成 <msg（没有 >）
+    // 会把正常聊天里贴的代码片段也当成卡片，整条预览被换成【链接或卡片】。
+    private val MARKUP = Regex("<(\\?xml|msg>|appmsg>|sysmsg>|!\\[CDATA\\[)")
 
     /** 微信自己发的系统会话，不该出现在「你还没回」的清单里。 */
     private val RESERVED_TALKERS = setOf(
