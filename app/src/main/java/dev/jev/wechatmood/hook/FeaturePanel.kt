@@ -133,6 +133,8 @@ internal class FeaturePanel(
                 StyleProfileUi(activity, current).show()
             })
         }
+        // 自检不依赖当前聊天，放在「这个聊天」那几条之后、跨会话之前。
+        moreRow("自检", "模块、读库、聊天识别与模型配置逐项确认", { HealthCheckUi(activity).show() })
         // 「全部会话」原来是一行绿色分组标题，夹在卡片中间太抢眼，像突然冒出第二个标题。
         // 改成独立小卡片 + 灰色说明：跨会话的东西本来就该跟当前聊天的分开摆。
         var globalCard: LinearLayout? = null

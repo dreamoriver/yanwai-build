@@ -1884,8 +1884,14 @@ class ReplyHostUi(private val activity: Activity,
     /** 理由 + 两句判断拼进同一个折叠区：模型给不出判断就不多占行，也不补默认文案。 */
     private fun judgeText(suggestion: dev.jev.wechatmood.reply.ReplySuggestion?): String {
         if (suggestion == null) return ""
-        val lines = ArrayList<String>(3)
+        val lines = ArrayList<String>(5)
         if (suggestion.reason.isNotBlank()) lines += suggestion.reason
+        if (suggestion.risk.isNotBlank()) lines += "风险：" + suggestion.risk
+        if (suggestion.why.isNotBlank()) {
+            val index = suggestion.best + 1
+            lines += if (suggestion.parts.size > 1) "推荐第 " + index + " 条：" + suggestion.why
+            else suggestion.why
+        }
         if (suggestion.state.isNotBlank()) lines += "对方可能在：" + suggestion.state
         if (suggestion.stopWhen.isNotBlank()) lines += "什么情况该停：" + suggestion.stopWhen
         return lines.joinToString("\n\n")

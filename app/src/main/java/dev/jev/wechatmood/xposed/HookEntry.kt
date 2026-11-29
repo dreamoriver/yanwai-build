@@ -33,11 +33,33 @@ import dev.jev.wechatmood.hook.ReplyDatabaseHistory
  * 所以这里回到最初的写法，不再为第三方模块的启动问题做额外延迟。
  */
 class HookEntry : IXposedHookLoadPackage {
+    /** 三个位置任一存在即停手；全部读失败时按「没开」处理，不能因为权限问题把模块停掉。 */
+    private fun noInjectRequested(): Boolean {
+        val candidates = arrayOf(
+            "/data/user/0/com.tencent.mm/files/yanwai-no-inject",
+            "/data/data/com.tencent.mm/files/yanwai-no-inject",
+            "/sdcard/Download/Yanwai/no-inject")
+        return candidates.any { path -> runCatching { java.io.File(path).exists() }.getOrDefault(false) }
+    }
+
+    companion object {
+        /** 面板自检用：模块是否已经完成初始化。HookEntry 由 LSPosed 单实例创建，这里用静态位。 */
+        @Volatile
+        var moduleReady: Boolean = false
+            private set
+    }
+
     private var installed = false
     private var failedAnnounced = false
 
     override fun handleLoadPackage(param: XC_LoadPackage.LoadPackageParam) {
         if (param.packageName != "com.tencent.mm" || param.processName != "com.tencent.mm") return
+        // 应急开关：出问题时扔一个文件就能让言外这次完全不注入，不用卸模块、不用重启手机。
+        // 微信进程读得到自己的 files 目录，所以那条最可靠；Download 那条方便用户自己建。
+        if (noInjectRequested()) {
+            XposedBridge.log("WeChatMood: 检测到 no-inject 标记，本次不注入微信")
+            return
+        }
         MoodLog.frameworkSink = { XposedBridge.log(it) }
         XposedBridge.log("WeChatMood ${BuildConfig.VERSION_NAME}: entered WeChat main process")
         XposedHelpers.findAndHookMethod(Application::class.java, "attach", Context::class.java,
@@ -127,6 +149,7 @@ class HookEntry : IXposedHookLoadPackage {
             // 2.9.142 之前的提醒通知 id 是写死的 1101，升级后它留在栏里点不动，启动时清掉。
             RelationReminder.cancelLegacy(context)
             installed = true
+            moduleReady = true
             MoodLog.i("微信主进程已加载模块 ${BuildConfig.VERSION_NAME}")
             // 环境采集、日志上报、WCDB 反射扫描都不参与首帧，放后台线程。
             Thread({

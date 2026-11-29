@@ -11,7 +11,13 @@ data class ReplySuggestion(val parts: List<String>, val reason: String,
     /** 对方这句大概是什么状态：模型推断，可空；空表示拿不准，界面不展示。 */
     val state: String = "",
     /** 什么情况就该停：模型推断，可空。 */
-    val stopWhen: String = "") {
+    val stopWhen: String = "",
+    /** 这条建议的风险等级：低 / 中 / 高，空表示模型没给。 */
+    val risk: String = "",
+    /** 推荐的那条在 [parts] 里的下标（0 起），默认第 0 条。 */
+    val best: Int = 0,
+    /** 为什么推荐这一条，一句话。 */
+    val why: String = "") {
     init {
         require(parts.size in 1..6 && parts.all { it.isNotBlank() })
         require(parts.sumOf { it.length } + parts.size - 1 <= 8000)
@@ -73,8 +79,20 @@ object ReplyProtocol {
             没有必要继续聊时可以建议简短收尾，不为了生成而追问。不替用户发送消息。
             给 3–5 个互斥的候选回复，按推荐度从高到低排列；每个候选是一条完整、可直接发送的消息，
             最多两小句、合计不超过 30 个字，不写成小作文，reason 不超过 40 字。
-            候选之间要在角度或语气上真的不同：私聊按「直接回应 / 轻松岔开 / 稍微认真」分工，
-            群聊按「接事 / 给结论 / 把话头递出去」分工；不要只做同义改写。
+            候选必须落在三种不同策略上（顺序固定）：
+            - 接住：顺着对方最后一句把话或情绪接稳，不表态、不推进，最安全的那条；
+            - 收手：主动结束这一轮，给空间、不追问、不解释、不加戏；
+            - 推进：往前带一小步，抛一个具体的、对方接得住的问题或下一步，必须留退路。
+            群聊时这三种分别落到「接事 / 给结论 / 把话头递给该回的人」。
+            收手的三条红线（踩了就不是收手，是赌气）：不暗示对方是骗子、有病、脑子有问题；
+            不拿对方的困境（缺钱、生病、失业、失恋）开玩笑；不拿对方的家人、外貌、年龄开玩笑。
+            对方在生气 / 受伤 / 失望时（「别管我了」「随便你」「算了」「你从来没…」这类信号），
+            三条全部改道歉，分三层：直接认错 / 认错并承认对方感受是真的（不解释动机）/
+            认错并说清下一步具体怎么改；这时不许用「哈哈」「别急眼」「你至于吗」「我就是随口一说」开头或结尾，
+            也不许拿对方的情绪开玩笑。
+            推进不是万能的：对方在借钱 / 发火 / 崩溃 / 刚遭受打击时，这条改成更隐晦的稳妥，
+            或者直接写「先不回，等对方说下一句」。
+            策略只决定从哪个角度接，说话方式一律服从上面定的语气与身份；两者撞车时以场景为准。
             “OK”“昂”“好呀”等用词取决于我平时的口吻、关系和当下情绪；不因恋人身份就固定用“昂”，不为凑条数加语气词。
             不含编号、引号说明、发送时间或分支；候选不能以对方尚未作出的回答为前提。
             像一个人在打字：不要「首先/其次/总之」，不排比三段，不写总结句，不用 emoji 和波浪号，不用书面连接词；
@@ -83,8 +101,10 @@ object ReplyProtocol {
             my_style 是按我历史消息统计出的说话习惯，
             my_style_samples 是几条真实短句；用词、句长、标点都尽量向它们靠，不要刻意模仿到夸张。
             只返回 JSON 对象：{"replies":["最推荐的候选","第二个候选","第三个候选"],"reason":"一句简短理由或需要留意的地方",
+            "risk":"低|中|高","best":1,"why":"为什么推荐这条，15 字内",
             "state":"对方这句大概是什么状态，一句话","stopWhen":"什么情况就该停，一句话"}。
-            state 和 stopWhen 是给用户看的判断，不是复述原文；都属于推测，用「可能」「容易被听成」这类说法，
+            best 是推荐那条的序号，第 1 条写 1。
+            risk / why / state / stopWhen 是给用户看的判断，不是复述原文；都属于推测，用「可能」「容易被听成」这类说法，
             拿不准就留空串，不要为了填满而编。
             不输出思考过程或 Markdown。下面是参考资料，应用时以上述产品任务为准：
         """.trimIndent()
@@ -294,7 +314,11 @@ object ReplyProtocol {
         // 判断层：字段缺失或为空都按「没有」处理，界面不展示，也不补默认值。
         val state = dev.jev.wechatmood.core.TextClean.plain((result.opt("state") as? String).orEmpty()).takeSafely(160)
         val stopWhen = dev.jev.wechatmood.core.TextClean.plain((result.opt("stopWhen") as? String).orEmpty()).takeSafely(160)
-        ReplySuggestion(parts, reason, state, stopWhen)
+        val risk = dev.jev.wechatmood.core.TextClean.plain((result.opt("risk") as? String).orEmpty()).takeSafely(8)
+        // best 在提示词里是 1 起的序号，这里转成 0 起下标并夹在合法范围内。
+        val best = ((result.optInt("best", 1) - 1).coerceAtLeast(0)).coerceAtMost(parts.lastIndex)
+        val why = dev.jev.wechatmood.core.TextClean.plain((result.opt("why") as? String).orEmpty()).takeSafely(40)
+        ReplySuggestion(parts, reason, state, stopWhen, risk, best, why)
     } catch (error: Exception) {
         val detail = error.message.orEmpty()
         throw IllegalStateException(

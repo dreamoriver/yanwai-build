@@ -26,6 +26,9 @@ object ReplyDatabaseHistory {
     /** 每个库是不是主库；弱键，库对象回收后一起消失。命中路径只碰这张表，不占全局监视器。 */
     private val known: MutableMap<Any, Boolean> = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val handles = ArrayList<WeakReference<Any>>()
+
+    /** 面板自检用：有没有至少一个还活着的聊天库句柄。只读，不触发任何扫描。 */
+    fun isReady(): Boolean = synchronized(this) { handles.any { it.get() != null } }
     private val moduleQuery = ThreadLocal<Boolean>()
     private val accountWorker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "yanwai-account") }
     private val accountScopes = AnalysisAccountScopes({ accountWorker.execute(it) }, ::findAnalysisAccount)
