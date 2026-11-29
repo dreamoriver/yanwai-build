@@ -7,9 +7,12 @@ import org.junit.Test
 class ReplyKnowledgeCatalogTest {
     @Test fun `all role references exist in the bundled original knowledge`() {
         val assets = listOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        // 上限跟着公共知识条数走：公共部分 + 最多 3 条专属，以后加公共文件不用改这里。
+        // UNSPECIFIED 只有公共部分，正好当基准。
+        val maxPaths = ReplyKnowledgeCatalog.paths(ReplyRelationship.UNSPECIFIED).size + 3
         ReplyRelationship.entries.forEach { role ->
             val paths = ReplyKnowledgeCatalog.paths(role)
-            assertTrue("unexpected path count ${paths.size} for $role", paths.size in 3..6)
+            assertTrue("unexpected path count ${paths.size} for $role", paths.size in 3..maxPaths)
             assertEquals(paths.distinct(), paths)
             paths.forEach { path -> assertTrue("Missing $path for $role", File(assets, path).readText().isNotBlank()) }
         }

@@ -10,10 +10,16 @@ import org.junit.rules.TemporaryFolder
 
 class ReplyRoleStoreTest {
     @get:Rule val folder = TemporaryFolder()
+    /** 默认角色数跟着身份枚举走：以后再加身份，这些断言自动跟上，不用再改魔法数字。 */
+    private val defaultCount = ReplyRelationship.entries.count {
+        it != ReplyRelationship.UNSPECIFIED && it != ReplyRelationship.OTHER
+    }
+    /** 空库建好后 role_revision 的初值：defaults-v1、defaults-v2 各递增一次；每加一次默认角色迁移这里 +1。 */
+    private val seedRevision = 2L
     private val alice = ReplyContactKey(AnalysisCacheKey.digest("uid", "account-a", "alice"))
     private val bob = ReplyContactKey(AnalysisCacheKey.digest("uid", "account-a", "bob"))
 
-    @Test fun `new app and drawer share all eight default roles`() {
+    @Test fun `new app and drawer share all default roles`() {
         ReplyIdentityStore(Jdbc(folder.newFile())).use {
             val defaults = ReplyRelationship.entries.filter { r -> r != ReplyRelationship.UNSPECIFIED && r != ReplyRelationship.OTHER }
             assertEquals(defaults.map { r -> r.label }.toSet(), it.roles.templates().map { r -> r.name }.toSet())
@@ -31,7 +37,7 @@ class ReplyRoleStoreTest {
             it.roles.delete(colleague.id, colleague.revision)
         }
         ReplyIdentityStore(Jdbc(file)).use {
-            assertEquals(7, it.roles.templates().size)
+            assertEquals(defaultCount - 1, it.roles.templates().size)
             assertTrue(it.roles.templates().any { r -> r.name == "老朋友" && r.background == "认识十年" })
             assertFalse(it.roles.templates().any { r -> r.name == "朋友" || r.name == "同事" })
         }
@@ -51,8 +57,8 @@ class ReplyRoleStoreTest {
             assertNotEquals(role.revision, updated.revision)
             it.roles.delete(id, updated.revision)
             assertNull(it.roles.find(id))
-            assertEquals(8, it.roles.templates().size)
-            assertEquals(3L, it.roles.revision())
+            assertEquals(defaultCount, it.roles.templates().size)
+            assertEquals(seedRevision + 2, it.roles.revision())
         }
     }
     @Test fun `existing contact roles are editable without moving or rekeying their data`() {
@@ -113,7 +119,7 @@ class ReplyRoleStoreTest {
             assertThrows(IllegalStateException::class.java) { it.roles.apply(role.id, role.revision, alice) }
             assertEquals(ReplyRelationship.FRIEND, it.find(alice).relationship)
             assertEquals("原背景", it.background(alice).text)
-            assertEquals(1L, it.roles.revision())
+            assertEquals(seedRevision, it.roles.revision())
         }
     }
 
@@ -135,7 +141,7 @@ class ReplyRoleStoreTest {
             val role = it.roles.save(null, "同事", "私人背景")
             it.save(alice, ReplyIdentitySetting(ReplyRelationship.OTHER, "联系人私有身份"))
             it.saveBackground(alice, "联系人私有背景")
-            assertEquals(9, it.roles.templates().size)
+            assertEquals(defaultCount + 1, it.roles.templates().size)
             val summary = ReplyRole.decode(role.encode(includeBackground = false))
             assertEquals("同事", summary.name)
             assertEquals("", summary.background)
@@ -158,7 +164,7 @@ class ReplyRoleStoreTest {
         ReplyIdentityStore(Jdbc(file)).use {
             val old = it.roles.find(id)!!
             it.roles.saveFromChat(alice, it.find(alice), "周末打球")
-            assertEquals(9, it.roles.templates().size)
+            assertEquals(defaultCount + 1, it.roles.templates().size)
             assertEquals("周末打球", it.roles.find(id)!!.background)
             assertThrows(IllegalStateException::class.java) { it.roles.apply(id, old.revision, bob) }
             val updated = it.roles.save(id, "老球友", "喜欢双打", it.roles.find(id)!!.revision)
@@ -191,7 +197,7 @@ class ReplyRoleStoreTest {
             }
             assertEquals(ReplyRelationship.FRIEND, it.find(alice).relationship)
             assertEquals("旧背景", it.background(alice).text)
-            assertEquals(8, it.roles.templates().size)
+            assertEquals(defaultCount, it.roles.templates().size)
         }
     }
 
@@ -225,7 +231,7 @@ class ReplyRoleStoreTest {
             assertThrows(IllegalStateException::class.java) { it.roles.saveFromChat(alice, selected.identity, "旧抽屉覆盖") }
             it.roles.delete(edited.id, edited.revision)
             assertThrows(IllegalStateException::class.java) { it.roles.saveFromChat(alice, selected.identity, "重新创建") }
-            assertEquals(8, it.roles.templates().size)
+            assertEquals(defaultCount, it.roles.templates().size)
         }
     }
 
@@ -241,7 +247,7 @@ class ReplyRoleStoreTest {
             assertEquals(ids.second, it.find(alice).roleId)
             assertEquals("培训认识", it.background(alice).text)
             assertEquals("学生时代", it.roles.find(ids.first)!!.background)
-            assertEquals(10, it.roles.list().size)
+            assertEquals(defaultCount + 2, it.roles.list().size)
         }
     }
 
@@ -278,7 +284,7 @@ class ReplyRoleStoreTest {
             assertEquals("乙背景", it.roles.apply(b.id, b.revision, alice).background.text)
             val latest = it.roles.find(a.id)!!
             assertEquals("甲的新背景", it.roles.apply(a.id, latest.revision, alice).background.text)
-            assertEquals(10, it.roles.templates().size)
+            assertEquals(defaultCount + 2, it.roles.templates().size)
         }
     }
 
@@ -294,7 +300,7 @@ class ReplyRoleStoreTest {
         }
         repeat(2) {
             ReplyIdentityStore(Jdbc(file)).use {
-                assertEquals(9, it.roles.templates().size)
+                assertEquals(defaultCount + 1, it.roles.templates().size)
                 assertEquals("旧模板", it.roles.find(id)!!.background)
                 assertEquals(ReplyRelationship.OTHER, it.roles.find(id)!!.relationship)
                 assertEquals(ReplyRelationship.FRIEND, it.find(alice).relationship)
