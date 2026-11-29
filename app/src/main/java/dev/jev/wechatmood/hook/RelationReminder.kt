@@ -205,6 +205,11 @@ internal object RelationReminder {
             return
         }
         val now = System.currentTimeMillis()
+        // 顺带清理放太久仍没有绝对时间的约定：它们进不了待办，留着只会把「有效 N 条」撑大。
+        withContext(Dispatchers.IO) {
+            runCatching { RelationFactBridge.expireUndated(context) }
+                .onSuccess { if (it > 0) MoodLog.i("RELATION_REMIND_PRUNE_UNDATED n=" + it) }
+        }
         val groups = withContext(Dispatchers.IO) {
             runCatching { RelationFactBridge.dueContacts(context) }.getOrDefault(emptyList())
         }.filter { !snoozed(context, it.key, now) }

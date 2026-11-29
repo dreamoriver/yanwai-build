@@ -187,6 +187,15 @@ object RelationFactBridge {
         store(context).dueContacts(now)
     }.getOrDefault(emptyList())
 
+    /**
+     * 把放太久仍没有绝对时间的约定自动移出档案，返回处理条数。
+     * 这类条目永远进不了待办，留着只会让「有效 N 条」虚高；失败按 0 处理。
+     */
+    fun expireUndated(context: Context): Int = runCatching {
+        runPendingClearThrottled(context)
+        store(context).expireUndated()
+    }.onFailure { MoodLog.w("RELATION_FACT_UNDATED_EXPIRE_FAILED " + it.javaClass.simpleName) }.getOrDefault(0)
+
     /** 通知上的「标完成」：按哈希键 + 条目 id 精确改状态，返回真正改掉的条数。 */
     fun markDone(context: Context, contactKey: String, factIds: List<String>): Int = runCatching {
         val key = ReplyContactKey(contactKey)

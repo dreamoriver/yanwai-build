@@ -318,6 +318,8 @@ class RelationFactStore(private val db: AnalysisCacheDatabase,
     private val now: () -> Long = System::currentTimeMillis) : Closeable {
     /** 整批替换要串行：并发整理和手动添加同时跑，旧列表会把刚写进去的条目盖掉。 */
     private val writeLock = Any()
+    /** 无时间约定的保留天数：太短会误伤「下周再说」这类还没来得及补时间的条目。 */
+    private val undatedExpireDays = 30L
     /** 情绪表上次清理到哪一天；按天节流，避免每次分析都全表扫一遍。 */
     private var lastEmotionPruneDay: String? = null
 
@@ -780,6 +782,38 @@ class RelationFactStore(private val db: AnalysisCacheDatabase,
         }
         replace(key, RelationFacts.merge(cleaned, listOf(fact), stamp))
         return list(key)
+    }
+
+    /**
+     * 无绝对时间的「约定 / 重要日期」永远进不了待办（occurred_at=0），却会一直挂在档案里。
+     *
+     * 「晚点看下 PR」「下次经过看一眼」这类话抽不到具体时间，放 undatedExpireDays 天还是补不出，
+     * 基本不会有下文；标成「已移出」（档案页可恢复），免得有效条目越攒越多、真要办的事被埋掉。
+     * 返回处理的条数。
+     */
+    fun expireUndated(now: Long = System.currentTimeMillis()): Int {
+        val placeholders = RelationFact.TIMED_KINDS.joinToString(",") { "?" }
+        val cutoff = now - undatedExpireDays * 86_400_000L
+        val stale = db.queryRows(
+            "SELECT contact_key || char(1) || payload FROM relation_fact_items WHERE status = 'active' " +
+                "AND kind IN ($placeholders) AND occurred_at <= 0 AND updated_at > 0 AND updated_at <= ?",
+            RelationFact.TIMED_KINDS.toList() + cutoff.toString())
+        if (stale.isEmpty()) return 0
+        var changed = 0
+        synchronized(writeLock) {
+            for (row in stale) {
+                val cut = row.indexOf('\u0001')
+                if (cut <= 0) continue
+                val fact = runCatching { RelationFact.decode(JSONObject(row.substring(cut + 1))) }.getOrNull()
+                    ?: continue
+                // 读和写之间可能被手动补上了时间，补过时间的不再算陈旧。
+                if (!fact.isOpen || fact.occurredAt > 0 || fact.kind !in RelationFact.TIMED_KINDS) continue
+                upsert(row.substring(0, cut), fact.copy(status = RelationFact.STATUS_CANCELLED, updatedAt = now))
+                changed++
+            }
+        }
+        if (changed > 0) MoodLog.i("RELATION_FACT_UNDATED_EXPIRED n=" + changed)
+        return changed
     }
 
     /** 待办：带绝对时间的约定与重要日期，按时间先后排；过期不等于无效，由界面决定怎么显示。 */
