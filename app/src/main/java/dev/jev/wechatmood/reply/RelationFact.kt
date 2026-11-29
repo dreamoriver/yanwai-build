@@ -972,6 +972,9 @@ object RelationFacts {
         if (previous.source == "manual") return previous
         return fact.copy(
             id = previous.factId,
+            // 同一件事被重新抽到、这次模型没给时间时，旧时间要留住：
+            // 否则条目会从待办和标题圆点里无声蒸发（0 表示「没有时间语义」）。
+            occurredAt = if (fact.occurredAt > 0) fact.occurredAt else previous.occurredAt,
             evidenceTime = when {
                 previous.evidenceTime <= 0 -> fact.evidenceTime
                 fact.evidenceTime <= 0 -> previous.evidenceTime
