@@ -233,6 +233,9 @@ object MessageSniffer {
         main.removeCallbacks(tick)
         SignalAnalyzer.cancelAll()
         clearPendingCards()
+        // recordsSnapshot 里存着 Pair<View, BoundMessage>：不清就继续钉住整棵聊天视图与消息正文，
+        // resume 里有这句、pause 里漏了，退出聊天后长期常驻。
+        recordsSnapshot = null
         BubbleDecorator.clearAll()
         ui?.dispose()
         ui = null
@@ -547,7 +550,15 @@ object MessageSniffer {
             }
         }
         synchronized(bindings) {
-            bindings.keys.forEach { signature = signature * 31 + System.identityHashCode(it) }
+            bindings.forEach { (view, bound) ->
+                signature = signature * 31 + System.identityHashCode(view)
+                // 内容也会原地变：红包被领、转账收款、语音转文字、引用补充都是同一个消息对象，
+                // View 与位置都不动；只按 View 哈希算签名会命中过期快照，
+                // 长按菜单和依据弹窗拿到的是更新前的正文。
+                val text = bound.input?.text
+                signature = signature * 31 + (text?.length ?: 0)
+                signature = signature * 31 + (text?.hashCode() ?: 0)
+            }
             signature = signature * 31 + bindings.size
         }
         // 长按是对着具体 View 找行的，缓存里的旧 View 引用可能已经被回收复用，必须重建。

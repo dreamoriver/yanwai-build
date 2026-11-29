@@ -100,29 +100,37 @@ internal object RecordPageMedia {
         }
         val root = activity.window?.decorView ?: return
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
-        for (delay in ATTEMPTS) {
+        // 跨轮累积已抓到、已送去描述的行索引。第一帧通常只解出首图：抓到一张就收工会让
+        // 记录页里剩下的图片永远是 [图片] 占位。重试只补还没就绪的行，不重复上传同一张；
+        // 最后一轮无论结果如何都结束，不留常驻 postDelayed。
+        val capturedRows = HashSet<Int>()
+        for ((attempt, delay) in ATTEMPTS.withIndex()) {
             root.postDelayed({
                 if (done.get()) return@postDelayed
-                val captured = runCatching { capture(activity, root, talker, messageId, base) }
+                val rows = runCatching { capture(activity, root, talker, messageId, base, capturedRows) }
                     .onFailure { MoodLog.w("RECORD_MEDIA_CAPTURE_FAILED " + it.javaClass.simpleName) }
-                    .getOrDefault(0)
-                if (captured > 0) done.set(true)
+                    .getOrDefault(emptySet())
+                val fresh = rows.count { capturedRows.add(it) }
+                if (attempt == ATTEMPTS.lastIndex || (rows.isNotEmpty() && fresh == 0)) done.set(true)
             }, delay)
         }
     }
 
     /** 主线程：只取位图（借微信缓存里的那张），编码与请求都丢到后台。 */
     /** 抓一次；返回抓到的张数，0 表示这一帧还没就绪（页面也还在）。 */
-    private fun capture(activity: Activity, root: View, talker: String, messageId: Long, base: Int): Int {
-        if (activity.isFinishing || activity.isDestroyed) return 0
-        val list = findList(root) ?: return 0
+    private fun capture(activity: Activity, root: View, talker: String, messageId: Long, base: Int,
+        already: Set<Int>): Set<Int> {
+        if (activity.isFinishing || activity.isDestroyed) return emptySet()
+        val list = findList(root) ?: return emptySet()
         val rows = minOf(list.childCount, MAX_SHOTS + 4)
         val shots = mutableListOf<Pair<Int, Pair<String, Shot>>>()
         var miss = 0
         var blank = 0
         for (index in 0 until rows) {
-            // 硬上限：行数放宽是为了跳过文本行，实际描述的张数不能跟着放宽。
-            if (shots.size >= MAX_SHOTS) break
+            // 硬上限：行数放宽是为了跳过文本行，实际描述的张数不能跟着放宽；已抓过的行也占名额。
+            if (already.size + shots.size >= MAX_SHOTS) break
+            // 前面几轮已经送出去描述的行直接跳过，避免同一张图重复上传、重复计费。
+            if (base + index in already) continue
             val row = list.getChildAt(index) ?: continue
             val shot = contentShot(row)
             if (shot == null) {
@@ -137,7 +145,7 @@ internal object RecordPageMedia {
         }
         MoodLog.i("RECORD_MEDIA_SHOT msg=" + messageId + " rows=" + list.childCount +
             " shot=" + shots.size + " miss=" + miss + " blank=" + blank + " talkerLen=" + talker.length)
-        if (shots.isEmpty()) return 0
+        if (shots.isEmpty()) return emptySet()
         val app = activity.applicationContext
         scope.launch {
             val settings = runCatching { ModulePrefs.replySettings() }.getOrNull()
@@ -156,7 +164,7 @@ internal object RecordPageMedia {
             }
             MoodLog.i("RECORD_MEDIA_DONE msg=" + messageId + " shot=" + shots.size + " ok=" + ok)
         }
-        return shots.size
+        return shots.mapTo(HashSet()) { it.first }
     }
 
     /**

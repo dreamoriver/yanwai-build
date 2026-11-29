@@ -181,11 +181,13 @@ object ReplyDatabaseHistory {
             synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }, accountScope)
         var since = sinceMillis
         for (db in databases) {
-            // 微信不同版本 createTime 有秒也有毫秒，先看一条样本再决定。
+            // 微信不同版本 createTime 有秒也有毫秒，先取样本再决定。必须用 MAX：
+            // 原来是无 ORDER BY 的 LIMIT 1，可能正好读到 createTime=0 的异常行，
+            // 于是被判成「秒」，since/until 一起除以 1000，窗口退化成「全表 LIMIT」。
             val sample = runCatching {
                 var value = 0L
-                query(db, "SELECT createTime FROM message WHERE talker = ? LIMIT 1", arrayOf(talker)).use { cursor ->
-                    if (cursor.moveToFirst()) value = cursor.getLong(0)
+                query(db, "SELECT MAX(createTime) FROM message WHERE talker = ?", arrayOf(talker)).use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) value = cursor.getLong(0)
                 }
                 value
             }.getOrDefault(0L)

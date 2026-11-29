@@ -39,7 +39,16 @@ data class GroupStats(
     /** 消息类型 → 条数，用来在界面上说清「文字 / 图片 / 表情」各多少。 */
     val types: Map<Int, Int> = emptyMap(),
 ) {
-    val perCapita: Int get() = if (senders <= 0) 0 else total / senders
+    /**
+     * 人均条数：分母要含「我」。
+     *
+     * [senders] 只数对方（面板上「N 人参与」的口径），但 [total] 里含自己发的消息；
+     * 直接 total / senders 在 4 人聊天里会算成 33 条（真实 25 条），越活跃偏差越大。
+     */
+    val perCapita: Int get() {
+        val people = senders + if (mine > 0) 1 else 0
+        return if (people <= 0) 0 else total / people
+    }
 
     /** 消息构成的人话汇总：文字 420 · 图片 79 · 表情 48；没有的分类不出现。 */
     fun kindSummary(): String {
@@ -105,10 +114,12 @@ object GroupStatsCalculator {
             }
             if (record.type == 1 && LINK.containsMatchIn(record.content)) links++
             val stamp = record.timeMillis
-            calendar.timeInMillis = stamp
-            val hour = calendar.get(Calendar.HOUR_OF_DAY)
-            hours[hour] = (hours[hour] ?: 0) + 1
+            // 缺时间戳的消息（0）不能被 timeMillis=0 落成 1970 年本地 8 点，
+            // 否则「活跃时段」把所有没时间的条目都堆到同一小时，与 CSV 的 hourCounts 口径也不一致。
             if (stamp > 0) {
+                calendar.timeInMillis = stamp
+                val hour = calendar.get(Calendar.HOUR_OF_DAY)
+                hours[hour] = (hours[hour] ?: 0) + 1
                 if (stamp < earliest) earliest = stamp
                 if (stamp > latest) latest = stamp
             }
@@ -126,8 +137,10 @@ object GroupStatsCalculator {
             if (stamp > 0) {
                 if (member.firstAt == 0L || stamp < member.firstAt) member.firstAt = stamp
                 if (stamp > member.lastAt) member.lastAt = stamp
+                // 成员的活跃时段同样只收有时间戳的消息，否则 timeMillis=0 会算出 8 点。
+                val hour = calendar.get(Calendar.HOUR_OF_DAY)
+                if (hour !in member.hours) member.hours += hour
             }
-            if (hour !in member.hours) member.hours += hour
         }
         val memberStats = members.values
             .sortedByDescending { it.count }

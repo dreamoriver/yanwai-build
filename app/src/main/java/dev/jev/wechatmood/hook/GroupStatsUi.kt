@@ -212,7 +212,13 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         val epoch = ++statsEpoch
         val input = statsInput()
         statsJob = scope.launch {
-            val run = withContext(Dispatchers.Default) { runCatching { computeStats(input) }.getOrNull() }
+            val run = withContext(Dispatchers.Default) {
+                runCatching { computeStats(input) }
+                    // 算失败时保留旧数字是设计（不闪空白），但必须留痕：
+                    // 否则面板会把上一时段的数字挂在新筛选标题下面，看起来像统计错了。
+                    .onFailure { dev.jev.wechatmood.core.MoodLog.w("STATS_COMPUTE_FAILED " + it.javaClass.simpleName) }
+                    .getOrNull()
+            }
             if (epoch != statsEpoch || run == null) return@launch
             applyStats(run)
         }
@@ -225,7 +231,11 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
     private suspend fun reloadStats(refresh: Boolean = false) {
         val epoch = ++statsEpoch
         val input = statsInput()
-        val run = withContext(Dispatchers.Default) { runCatching { computeStats(input) }.getOrNull() } ?: return
+        val run = withContext(Dispatchers.Default) {
+            runCatching { computeStats(input) }
+                .onFailure { dev.jev.wechatmood.core.MoodLog.w("STATS_COMPUTE_FAILED " + it.javaClass.simpleName) }
+                .getOrNull()
+        } ?: return
         if (epoch != statsEpoch) return
         applyStats(run, refresh)
     }

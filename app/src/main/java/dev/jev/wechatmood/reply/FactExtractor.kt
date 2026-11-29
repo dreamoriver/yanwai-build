@@ -100,6 +100,12 @@ class FactExtractor(private val client: ReplyHttpClient = ReplyHttpClient(kind =
             return@runCatching null
         }
         val array = JSONArray(content.substring(start, end + 1))
+        // 超出 MAX_FACTS 的部分这批消息不会再重抽（水位照常推进），必须留痕，
+        // 否则一次密集约定里丢掉的几条事后完全无法追查。
+        if (array.length() > MAX_FACTS) {
+            MoodLog.w("RELATION_FACT_TRUNCATED returned=${array.length()} used=$MAX_FACTS " +
+                "dropped=${array.length() - MAX_FACTS}")
+        }
         (0 until minOf(array.length(), MAX_FACTS))
             .mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null

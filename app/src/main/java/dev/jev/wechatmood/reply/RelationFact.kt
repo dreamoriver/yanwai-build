@@ -209,6 +209,18 @@ object RelationDue {
     /** 逾期超过这么多天就不再天天弹，降成三天一档。 */
     const val STALE_DAYS = 3
 
+    /**
+     * 逾期超过这么多天就不再弹提醒，条目本身仍留在待办里。
+     *
+     * 生日、纪念日这类一次性的日期过去之后 overdue 恒真，原来会每三天弹一次直到手动标完成；
+     * 两周足够覆盖「忘了回一句」的场景，再往后就是噪音。
+     */
+    const val GIVE_UP_DAYS = 14
+
+    /** 通知/角标用：在 [select] 的基础上丢掉逾期太久的一次性日期。 */
+    fun notifiable(facts: List<RelationFact>, now: Long = System.currentTimeMillis()): List<RelationFact> =
+        select(facts, now).filter { it.occurredAt <= 0 || daysLate(it.occurredAt, now) <= GIVE_UP_DAYS }
+
     fun select(facts: List<RelationFact>, now: Long = System.currentTimeMillis()): List<RelationFact> =
         facts.filter { it.isOpen && it.isTimed && it.occurredAt > 0 }
             .filter {
@@ -467,6 +479,20 @@ class RelationFactStore(private val db: AnalysisCacheDatabase,
         return db.queryRows("SELECT payload FROM relation_fact_items WHERE $where ORDER BY updated_at DESC", listOf(key.value))
             .mapNotNull { payload -> runCatching { RelationFact.decode(JSONObject(payload)) }.getOrNull() }
     }
+
+    /**
+     * 「读全量 → 合并 → 整表写回」必须在同一把锁里完成。
+     *
+     * 分三步各拿一次锁时，自动整理用的是锁外读到的旧快照，写回会把用户刚在通知栏或面板里
+     * 标的完成/彻底删除覆盖回来（条目重新变 active，又进待办和通知）。合并逻辑本身在内存里跑，
+     * 不碰数据库，所以放在锁内代价可以接受。
+     */
+    fun mutate(key: ReplyContactKey, block: (List<RelationFact>) -> List<RelationFact>): List<RelationFact> =
+        synchronized(writeLock) {
+            val next = block(listAll(key))
+            replace(key, next)
+            next
+        }
 
     /** 整体替换该联系人；传入的列表已经由 [RelationFacts.merge] 合并与裁剪。 */
     fun replace(key: ReplyContactKey, facts: List<RelationFact>) = synchronized(writeLock) {
@@ -917,7 +943,14 @@ object RelationFacts {
             applyReplaces(result, fact, now)
             if (fact.isTimed) mergeTimed(result, fact, now) else mergeStatic(result, fact, now)
         }
+        // 同一 fact_id 只能留一条。作废记录（superseded）不参与 suppressed 判定，
+        // 同一句话、同一个日期被重新抽到时，新条目算出的派生 id 与那条作废记录完全相同；
+        // replace 按列表顺序 INSERT OR REPLACE，排后面的作废记录会把新事实顶掉，
+        // 结果是日志写着 saved=N、库里少一条。这里按「有效优先、最近更新优先」去重。
+        val seen = HashSet<String>(result.size)
         return trim(result)
+            .sortedWith(compareByDescending<RelationFact> { it.isOpen }.thenByDescending { it.updatedAt })
+            .filter { seen.add(it.factId) }
     }
 
     /**

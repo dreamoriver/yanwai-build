@@ -45,6 +45,10 @@ object ForwardDigest {
      */
     private val NULL_RUN = Regex("(?i)(?:null|undefined){3,}")
     private val DESC = Regex("<datadesc(?:\\s[^>]*)?>(.*?)</datadesc>", RegexOption.DOT_MATCHES_ALL)
+    /** datatype 属性出现几百次，现场编译 Regex 会让一条长转发在主线程上多花几十毫秒。 */
+    private val DATATYPE_ATTR = Regex("""datatype\s*=\s*"(\d+)"""")
+    /** 补扫去重键的分隔符：sender + SEPARATOR + text，避免昵称与正文拼出歧义。 */
+    private const val SEPARATOR = "\u0000"
     private val NOISE = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u2028\\u2029\\uFEFF]")
 
     data class Item(val type: Int, val sender: String, val text: String, val time: String, val nested: Boolean = false)
@@ -93,7 +97,7 @@ object ForwardDigest {
         // 只记结构计数，不记正文：用来区分「XML 里本来就只有这几条」和「结构没认出来」。
         val pairs = dataItems(body)
         val types = pairs.map { (attributes, _) ->
-            Regex("""datatype\s*=\s*"(\d+)""").find(attributes)?.groupValues?.get(1) ?: "?"
+            DATATYPE_ATTR.find(attributes)?.groupValues?.get(1) ?: "?"
         }.groupingBy { it }.eachCount()
         val descs = DESC.findAll(body).map { it.groupValues[1] }.toList()
         // 只有 datadesc 没有 dataitem 的转发拿不到发送人：看这些行是否自带「昵称: 」前缀，
@@ -155,7 +159,7 @@ object ForwardDigest {
         }
         pairs.forEach { (attributes, itemBody) ->
             if (out.size >= MAX_ITEMS || budget() <= 0) { omitted(); return@forEach }
-            val type = Regex("""datatype\s*=\s*"(\d+)"""").find(attributes)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val type = DATATYPE_ATTR.find(attributes)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             var text = tag(itemBody, "datadesc").decode()
             val sender = tag(itemBody, "sourcename").decode().cleanNoise().stripFiller()
             val time = tag(itemBody, "sourcetime").decode()
@@ -296,13 +300,19 @@ object ForwardDigest {
     }
 
     /**
-     * 用全局 datadesc 补齐结构解析漏掉的条目，只按文本去重，不重复计算字数。
+     * 用全局 datadesc 补齐结构解析漏掉的条目：结构已覆盖的正文跳过，补扫内部按「发送者+正文」
+     * 去重（同一个人重复的同一句仍算一条），不重复计算字数。
      * 预算与结构解析共用：结构解析已经用掉的字数不能再从补扫里加回来；
      * 超过展开深度的 datadesc 也不补，否则等于绕开了 MAX_DEPTH。
      */
     internal fun supplement(raw: String, parsed: List<Item>, budget: Int): List<Item> {
         if (parsed.size >= MAX_ITEMS || budget <= 0) return parsed
-        val seen = parsed.mapTo(HashSet()) { it.text }
+        // 两套键分工：
+        // - structured 是结构解析已经覆盖的正文，补扫一律跳过，避免同一条被重复添加；
+        // - seen 给补扫自己用，键带发送者：群聊里多人各回一句「收到」「好」时，
+        //   只按正文去重会把第二个人起全部吞掉，条目数与实际列出的条数对不上。
+        val structured = parsed.mapTo(HashSet()) { it.text }
+        val seen = HashSet<String>()
         val extra = mutableListOf<Item>()
         var room = MAX_ITEMS - parsed.size
         var remaining = budget
@@ -336,7 +346,10 @@ object ForwardDigest {
             val (sender, body) = splitSpeaker(raw)
             val text = body.trimFillerPrefix().stripFiller().take(MAX_ITEM_CHARS)
             // 占位符（[聊天记录]、[图片]）不补，否则数量会虚增。
-            if (text.isBlank() || text.isFiller() || text.matches(PLACEHOLDER) || !seen.add(text)) continue
+            if (text.isBlank() || text.isFiller() || text.matches(PLACEHOLDER)) continue
+            // 结构解析已经拿到的正文不再补，否则同一条会被记两遍。
+            if (text in structured) continue
+            if (!seen.add(sender + SEPARATOR + text)) continue
             if (text.length > remaining) break
             extra += Item(0, sender, text, "", nested = true)
             room--

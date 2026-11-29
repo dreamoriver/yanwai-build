@@ -43,7 +43,8 @@ object Simulation {
      * 只认句首，避免把「回头我找你」「说实话我不想去」这类真话误杀。
      */
     private val MOVE_HINT = Regex(
-        "^回[「『\"']|^回(一句|个|他|她)|^(先别|别再|再问|问他|问她|问一句|看看|看一下|发一句|说一句|约他|约她|提一句|告诉他|告诉她|然后)")
+        "^回[「『\"']|^回(一句|个|他|她)|^(先别|别再|再问|问他|问她|问一句|看看|看一下|发一句|说一句|约他|约她|提一句|告诉他|告诉她|然后|" +
+            "晾|冷他|冷她|等他|等她|先缓|别急|别提|隔天|隔几天)")
 
     fun clean(raw: List<SimulationBranch>, candidate: String): SimulationResult {
         val seen = mutableSetOf<String>()
@@ -68,6 +69,12 @@ object Simulation {
                 dropped++
                 continue
             }
+            // 分支之间也要互相比：模型常给出三条措辞几乎相同的走向，只换档位标签。
+            // 之前只跟「我说的话」比，注释里承诺的「互为同义改写就丢掉」并没有实现。
+            if (kept.any { overlap3(theirs, it.theirs) > REPEAT_OVERLAP }) {
+                dropped++
+                continue
+            }
             // 可发送的那句里出现引号或动作说明的特征，就不能当成一句话发出去。
             if (mine.contains('「') || mine.contains('」') || MOVE_HINT.containsMatchIn(mine)) {
                 dropped++
@@ -75,7 +82,9 @@ object Simulation {
             }
             kept += SimulationBranch(stance, theirs, basis, mine, move)
         }
-        return SimulationResult(kept.take(MAX_BRANCHES), dropped)
+        val shown = kept.take(MAX_BRANCHES)
+        // 超出三条被截掉的分支也要计入 dropped，界面上「其余被判定雷同」的数字才准。
+        return SimulationResult(shown, dropped + (kept.size - shown.size))
     }
 
     /** 中文按字切 3-gram 就够，不引入分词。 */

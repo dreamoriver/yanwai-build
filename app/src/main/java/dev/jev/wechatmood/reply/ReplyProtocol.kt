@@ -128,8 +128,8 @@ object ReplyProtocol {
         return JSONObject().put("messages", JSONArray(context.messages.map {
             JSONObject().put("id", it.id).put("speaker", it.speaker).put("time", formatTime(it.time)).put("text", it.text)
                 .put("message_source", if (it.voice != null) "voice_transcript" else "text").put("voice_state", it.voiceState.name)
-        })).put("draft", draft.take(2000)).put("direction", direction.take(2000))
-            .put("previous_suggestion", previous.take(2000)).put("focus_message_id", focusMessageId ?: JSONObject.NULL)
+        })).put("draft", draft.takeSafely(2000)).put("direction", direction.takeSafely(2000))
+            .put("previous_suggestion", previous.takeSafely(2000)).put("focus_message_id", focusMessageId ?: JSONObject.NULL)
             .put("my_style", style?.summary() ?: JSONObject.NULL)
             .put("my_style_samples", JSONArray(style?.samples?.takeIf { it.isNotEmpty() }
                 ?: mineStyle.map { it.trim() }.filter { it.isNotEmpty() }.takeLast(6).map { it.take(60) }))
@@ -151,7 +151,7 @@ object ReplyProtocol {
             } ?: context.focusText?.takeIf { it.isNotBlank() }?.let { text ->
                 // 长按的消息落在参考范围之外时 messages 里找不到它；没有这条兜底，
                 // reply_target 会变成 null，模型就只能回别的消息。
-                JSONObject().put("type", "text").put("speaker", "对方").put("text", text.take(400))
+                JSONObject().put("type", "text").put("speaker", "对方").put("text", text.takeSafely(400))
                     .put("note", "这条消息不在本次参考范围内，但用户明确要求回应它")
             } ?: JSONObject.NULL)
             .put("omitted_media", context.omittedMedia).put("context_trimmed", context.trimmed)
@@ -263,7 +263,7 @@ object ReplyProtocol {
                 dev.jev.wechatmood.core.TextClean.plain((replies.get(it) as? String ?: error("Invalid reply part")).trim())
             }
         } else listOf(dev.jev.wechatmood.core.TextClean.plain((result.get("reply") as? String ?: error("Invalid reply")).trim()))
-        ReplySuggestion(parts, dev.jev.wechatmood.core.TextClean.plain((result.opt("reason") as? String).orEmpty()).take(2000))
+        ReplySuggestion(parts, dev.jev.wechatmood.core.TextClean.plain((result.opt("reason") as? String).orEmpty()).takeSafely(2000))
     } catch (error: Exception) {
         val detail = error.message.orEmpty()
         throw IllegalStateException(

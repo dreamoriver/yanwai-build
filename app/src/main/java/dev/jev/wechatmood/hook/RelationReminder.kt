@@ -58,7 +58,7 @@ internal object RelationReminder {
     /** 单聊路径：刚打开聊天或刚整理完，看一眼今天有没有到期的。 */
     suspend fun check(context: Context, key: ReplyContactKey, talker: String?, facts: List<RelationFact>) {
         val now = System.currentTimeMillis()
-        val due = RelationDue.select(facts, now)
+        val due = RelationDue.notifiable(facts, now)
         RelationBadge.update(context, talker, due.size, openTimed(facts))
         if (snoozed(context, key.value, now)) {
             MoodLog.i("RELATION_REMIND_SKIP_SNOOZED")
@@ -66,6 +66,10 @@ internal object RelationReminder {
         }
         if (due.isEmpty()) {
             cancel(context, key)
+            // 到期的都处理完了要把提醒指纹一起清掉（refresh 一直这么做，这里之前漏了）：
+            // 留着指纹，用户随后在待办里还原同一条时算出的指纹与残留的相同，
+            // markNotified 直接返回 false，当天再也不会提醒。
+            clearNotified(context, key.value)
             return
         }
         if (!markNotified(context, key.value, due, now)) return
@@ -82,7 +86,7 @@ internal object RelationReminder {
             runCatching { RelationFactBridge.load(context, key) }.getOrDefault(emptyList())
         }
         val now = System.currentTimeMillis()
-        val due = RelationDue.select(facts, now)
+        val due = RelationDue.notifiable(facts, now)
         RelationBadge.update(context, talker, due.size, openTimed(facts))
         if (due.isEmpty()) {
             cancel(context, key)

@@ -210,8 +210,11 @@ object RelationFactBridge {
     fun save(context: Context, key: ReplyContactKey, facts: List<RelationFact>,
         lastAt: Long, lastMessageId: Long): List<RelationFact> {
         val store = store(context)
-        val merged = RelationFacts.merge(store.listAll(key), facts, System.currentTimeMillis())
-        store.replace(key, merged)
+        // 读全量、合并、写回必须在 store 的同一把锁里：分开做时自动整理会把用户刚标完成/
+        // 刚彻底删除的条目覆盖回来。
+        val merged = store.mutate(key) { current ->
+            RelationFacts.merge(current, facts, System.currentTimeMillis())
+        }
         store.saveMeta(key, RelationMeta(lastAt, lastMessageId))
         val persisted = store.list(key)
         MoodLog.i("RELATION_FACT_SAVE incoming=${facts.size} open=${merged.count { it.isOpen }} persisted=${persisted.size}")
@@ -227,8 +230,10 @@ object RelationFactBridge {
     fun importFacts(context: Context, key: ReplyContactKey, facts: List<RelationFact>): Int {
         val store = store(context)
         // 导入的内容自带 status：已处理/已移出的要原样保留，不能复活成有效条目。
-        val merged = RelationFacts.merge(store.listAll(key), facts, System.currentTimeMillis(), keepStatus = true)
-        store.replace(key, merged)
+        // 与自动整理共用一个原子入口，避免两条线互相用旧快照覆盖。
+        val merged = store.mutate(key) { current ->
+            RelationFacts.merge(current, facts, System.currentTimeMillis(), keepStatus = true)
+        }
         MoodLog.i("RELATION_FACT_IMPORT incoming=" + facts.size + " open=" + merged.count { it.isOpen })
         return merged.count { it.isOpen }
     }

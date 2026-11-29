@@ -116,10 +116,13 @@ internal object RelationAutoRefresh {
         val window = withContext(Dispatchers.IO) {
             runCatching { ReplyDatabaseHistory.load(live, ReplyContext.MAX_MESSAGES) }.getOrNull()?.messages
         }.orEmpty()
-        val fresh = window.count { it.id > meta.lastMessageId }
+        // 时间线索只看上次水位之后的新消息：整窗历史里几乎必然出现过「明天」「周五」，
+        // 拿整窗判会让 urgent 恒真，门槛从一天/10 条降到半小时/3 条，每次进聊天都多花一次请求。
+        val freshWindow = if (meta.lastMessageId > 0) window.filter { it.id > meta.lastMessageId } else window
+        val fresh = freshWindow.size
         // 刚聊到「明天几点」「周五」这类时间词，说明可能刚说定了事：不走常规的一天/10 条门槛，
         // 半小时内就提炼一次。否则条目要等到下次大间隔才入库，提醒必然落在事情之后。
-        val urgent = !group && hasTimeCue(window)
+        val urgent = !group && hasTimeCue(freshWindow)
         val stale = when {
             group -> GROUP_STALE_MS
             urgent -> URGENT_STALE_MS

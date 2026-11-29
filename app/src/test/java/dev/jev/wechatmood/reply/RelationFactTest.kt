@@ -64,6 +64,17 @@ class RelationFactTest {
         assertTrue(merged.any { it.occurredAt == sunday && it.isOpen })
     }
 
+    @Test fun `superseded sentence re-extracted leaves one active entry`() {
+        // 同句、同日期被重新抽到时，新条目的派生 id 与那条作废记录相同。
+        // 合并结果若留两条，replace 的 INSERT OR REPLACE 会让作废记录顶掉新事实。
+        val day = FactTimes.parseLocal("2026-10-24T19:00")
+        val existing = listOf(RelationFact("约定", "周六一起吃饭", occurredAt = day,
+            status = RelationFact.STATUS_SUPERSEDED))
+        val merged = RelationFacts.merge(existing, listOf(RelationFact("约定", "周六一起吃饭", occurredAt = day)), 300)
+        assertEquals(1, merged.size)
+        assertEquals(RelationFact.STATUS_ACTIVE, merged[0].status)
+    }
+
     @Test fun `model marked replacement supersedes the old fact`() {
         val existing = listOf(fact("工作", "在游戏公司做运营", 100))
         val incoming = RelationFact("工作", "在星巴克做咖啡", 200).copy(replaces = "在游戏公司做运营")

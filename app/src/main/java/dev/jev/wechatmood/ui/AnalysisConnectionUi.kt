@@ -240,6 +240,13 @@ class AnalysisConnectionUi(
         return try {
             val settings = ApiSettings.fromInput(endpoint, key, provider.id, model)
             MoodLog.protect(settings.apiKey)
+            // 自建反代常跑在明文 HTTP 上，这里不拦；但代价要写在输入框下面，别让风险隐身。
+            val insecure = settings.endpoint.startsWith("http://", ignoreCase = true)
+            binding.endpointLayout.helperText = when {
+                insecure -> "当前是明文 HTTP：API Key 与聊天内容都会明文传输"
+                provider == JevProvider.CUSTOM -> "填写完整的 Jev 兼容接口地址，不会自动补路径。"
+                else -> null
+            }
             settings
         } catch (e: IllegalArgumentException) {
             binding.endpointLayout.error = e.message

@@ -93,6 +93,8 @@ class ReplyHostUi(private val activity: Activity,
     /** 「更新关系档案」按钮：点完先改字，避免点了像没反应。 */
     private var factsActionRef: TextView? = null
     private var draftTargetMedia: String? = null
+    /** 原草稿在剪贴板里的标签：用来判断里面那一条是不是我们自己写进去的。 */
+    private val DRAFT_LABEL = "言外原草稿"
     private var draftText: String = ""
     private var draftLastIncoming: String? = null
     /** 打开面板各阶段耗时：临时诊断用，定位「读取最近 N 条」到底卡在哪一步。 */
@@ -353,8 +355,8 @@ class ReplyHostUi(private val activity: Activity,
                 ?: if (target.placeholder) VideoDigest.cached(activity, ctx.talker, target.id) else null
             val text = when {
                 target.placeholder -> when {
-                    videoDigest != null -> "「${videoDigest.take(30)}」"
-                    digest != null -> "「${digest.take(30)}」"
+                    videoDigest != null -> "「${videoDigest.takeSafely(30)}」"
+                    digest != null -> "「${digest.takeSafely(30)}」"
                     target.text.contains("表情") -> "一个表情（生成时会先看它）"
                     target.text.contains("视频") -> target.text.trim('【', '】') + "（生成时会先看画面）"
                     target.text.contains("图片") -> "一张图片（生成时会先看它）"
@@ -362,7 +364,7 @@ class ReplyHostUi(private val activity: Activity,
                 }
                 // 语音：转写过就显示内容，跳过和失败要分开说，别让用户以为没语音。
                 target.voice != null -> when (target.voiceState) {
-                    VoiceState.READY -> target.text.take(30)
+                    VoiceState.READY -> target.text.takeSafely(30)
                     VoiceState.SKIPPED -> "一条语音（本轮未转写）"
                     VoiceState.FAILED -> "一条语音（未能转写）"
                     else -> "一条语音"
@@ -370,9 +372,9 @@ class ReplyHostUi(private val activity: Activity,
                 // 合并转发：正文是摊平的长文本，这里只说清「回的是哪段记录」。
                 target.text.startsWith("【合并转发") -> {
                     val title = Regex("【合并转发：([^】]*)】").find(target.text)?.groupValues?.get(1).orEmpty()
-                    if (title.isBlank()) "一段聊天记录" else "一段聊天记录：${title.take(20)}"
+                    if (title.isBlank()) "一段聊天记录" else "一段聊天记录：${title.takeSafely(20)}"
                 }
-                else -> target.text.replace("\n", " ").take(30)
+                else -> target.text.replace("\n", " ").takeSafely(30)
             }
             return if (target.speaker == "我") "接着我${if (clock.isBlank()) "" else " $clock"}的话：$text"
             else "回复${if (clock.isBlank()) "" else " $clock"}：$text"
@@ -528,9 +530,17 @@ class ReplyHostUi(private val activity: Activity,
                 toast("找不到微信输入框，请切回文字输入再试")
                 return@action
             }
+            // 请求期间草稿可能被用户改过、或被别的会话的草稿顶掉：这时替换掉的是没备份的
+            // 新版文字，所以先比对，不一致就让他重新检查，别直接覆盖。
+            val current = target.text?.toString().orEmpty()
+            if (draftText.isNotBlank() && current.trim() != draftText.trim()) {
+                toast("输入框已经改过，请重新检查再替换")
+                return@action
+            }
             // 写的是微信聊天输入框，不是抽屉里的「本次补充」。
             target.setText(rewrite)
-            target.setSelection(rewrite.length)
+            // 宿主输入框可能带长度过滤，setText 后实际长度会变短，直接按 rewrite 定位会越界。
+            target.setSelection(minOf(rewrite.length, target.text?.length ?: 0))
             hide()
             toast("已替换，自己确认后再发送")
         }
@@ -607,11 +617,19 @@ class ReplyHostUi(private val activity: Activity,
             val input = editor() ?: run { toast("请先切换到文字输入"); return }
             val previous = input.text?.toString().orEmpty()
             if (previous.isNotBlank() && previous != text) {
-                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("言外原草稿", previous))
+                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                // 只在剪贴板里不是我们上次写的草稿时才覆盖：连续填两次时第一份草稿还在里面，
+                // 再写一次就把它顶掉，用户既没有原草稿、也没有原本复制的号码或链接。
+                val existing = runCatching { clipboard.primaryClip }.getOrNull()
+                val ours = existing != null && existing.itemCount > 0 &&
+                    runCatching { existing.description?.label?.toString() }.getOrNull() == DRAFT_LABEL
+                if (!ours) runCatching {
+                    clipboard.setPrimaryClip(ClipData.newPlainText(DRAFT_LABEL, previous))
+                }
             }
             input.setText(text)
-            input.setSelection(text.length)
+            // 输入框可能带长度过滤，setText 之后实际长度会变短，定位要按读回来的长度算。
+            input.setSelection(minOf(text.length, input.text?.length ?: 0))
             input.requestFocus()
             runCatching {
                 (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)

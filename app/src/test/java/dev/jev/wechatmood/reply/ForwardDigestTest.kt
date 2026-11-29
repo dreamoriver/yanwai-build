@@ -205,6 +205,14 @@ class ForwardDigestTest {
         assertTrue(message.items.none { it.text == "哈哈哈" || it.text == "好" })
     }
 
+    @Test fun `补扫保留不同发送者的同一句话`() {
+        // 群聊里多人各回一句「收到」，补扫只按正文去重会把第二个人起全部吞掉。
+        val raw = "<recordinfo><datadesc>张三: 收到</datadesc><datadesc>李四: 收到</datadesc></recordinfo>"
+        val items = ForwardDigest.supplement(raw, emptyList(), 10_000)
+        assertEquals(2, items.size)
+        assertEquals(listOf("张三", "李四"), items.map { it.sender })
+    }
+
     @Test fun `摘要请求的日志不记录转录内容`() {
         val raw = wrap("<recordinfo><title>群聊的聊天记录</title><datalist>" +
             item("张三", "机密内容不要进日志") + "</datalist></recordinfo>")
