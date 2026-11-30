@@ -115,7 +115,7 @@ internal class RelationOverviewUi(private val activity: Activity) {
             val whenText = if (bucket == 0) "已过 · " + FactTimes.label(fact.occurredAt, now)
                 else FactTimes.label(fact.occurredAt, now)
             val row = kit.listRow(fact.text, name + " · " + whenText, arrow = true) {
-                openChat(talkers[key])
+                openChat(talkers[key], key)
             }
             listContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(2) })
         }
@@ -133,12 +133,19 @@ internal class RelationOverviewUi(private val activity: Activity) {
      * 打开对应会话。这版微信的 LauncherUI 不认带 Chat_User 的 extra，
      * 点了只会回到首页；ChattingUI 才是真正的聊天页入口。
      */
-    private fun openChat(talker: String?) {
+    private fun openChat(talker: String?, contactKey: String) {
         val target = talker?.takeIf { it.matches(TALKER) }
         if (target == null) {
             // 目录里没记下这个哈希键对应谁：点了没反应最难受，明确说一句。
             MoodLog.w("RELATION_OVERVIEW_OPEN no_talker")
             kit.info("打不开这个聊天", "档案里还没记下它对应哪个会话；重新进一次那个聊天就会补上。")
+            return
+        }
+        // 切账号后旧库还开着时，同一 wxid 在两个账号下都有档案；只按 talker 跳会进错人。
+        val verdict = RelationOpenGuard.verdict(target, contactKey, ReplyDatabaseHistory.currentAccountScopes())
+        if (verdict == false) {
+            MoodLog.w("RELATION_OVERVIEW_OPEN_OTHER_ACCOUNT")
+            kit.info("这条可能属于另一个微信账号", "档案按账号分开记；切回那个账号再点，才能进到对应的人。")
             return
         }
         // 先在对话框里点走：聊天页会在同一个 Activity 之上打开，留着面板会挡在它上面。

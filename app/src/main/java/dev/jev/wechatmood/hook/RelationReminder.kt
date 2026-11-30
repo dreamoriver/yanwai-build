@@ -293,6 +293,13 @@ internal object RelationReminder {
 
     private fun notify(context: Context, contactKey: String, talker: String?, name: String,
         facts: List<RelationFact>, now: Long) {
+        // 没给通知权限时 notify 会被静默丢掉，日志里一点痕迹都没有；这里先判一次，好排查。
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context,
+                android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            MoodLog.w("RELATION_REMIND_NO_PERMISSION")
+            return
+        }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         ensureChannel(manager)
         val shown = facts.take(RelationDue.MAX_ITEMS)

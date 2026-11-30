@@ -476,9 +476,13 @@ class RelationFactStore(private val db: AnalysisCacheDatabase,
         db.query("SELECT contact_key FROM relation_contact_dir WHERE talker = ?", listOf(talker))
             ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
 
-    private fun rows(key: ReplyContactKey, filter: String?): List<RelationFact> {
+    /**
+     * 读也进同一把 [writeLock]：整表写回是「先删、再逐条插回」，
+     * 不加锁的读方会在这个窗口里看到空档案或半份档案。
+     */
+    private fun rows(key: ReplyContactKey, filter: String?): List<RelationFact> = synchronized(writeLock) {
         val where = if (filter == null) "contact_key = ?" else "contact_key = ? AND $filter"
-        return db.queryRows("SELECT payload FROM relation_fact_items WHERE $where ORDER BY updated_at DESC", listOf(key.value))
+        db.queryRows("SELECT payload FROM relation_fact_items WHERE $where ORDER BY updated_at DESC", listOf(key.value))
             .mapNotNull { payload -> runCatching { RelationFact.decode(JSONObject(payload)) }.getOrNull() }
     }
 

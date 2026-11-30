@@ -114,7 +114,7 @@ internal object RelationAutoRefresh {
         val gap = System.currentTimeMillis() - meta.lastAt
         // 页面往往只有十几条，拿它数增量永远到不了 30 条；按库里的真实新增来算。
         val window = withContext(Dispatchers.IO) {
-            runCatching { ReplyDatabaseHistory.load(live, ReplyContext.MAX_MESSAGES) }.getOrNull()?.messages
+            runCatching { ReplyDatabaseHistory.load(live, ReplyContext.MAX_MESSAGES, account) }.getOrNull()?.messages
         }.orEmpty()
         // 时间线索只看上次水位之后的新消息：整窗历史里几乎必然出现过「明天」「周五」，
         // 拿整窗判会让 urgent 恒真，门槛从一天/10 条降到半小时/3 条，每次进聊天都多花一次请求。

@@ -41,6 +41,10 @@ object ReplyProtocol {
             - 不拿工作开玩笑、不吐槽公司流程、不提金额名单内部数据。
             - 候选角度改成「接事 / 给结论 / 把话头递给该回的人」，不用私聊那套追求节奏。
             - 跟你无关的闲聊，允许只回一句轻的，或者直接建议不接。
+            - 先判断选中的那条是在对谁说话：成员之间互相回应（A 回 B）以及和我无关的闲聊，
+              不要当成对我说的话去接，不要替别人回答。
+            - 群里同时跑着几个话题时只接和我相关的那一条，不要把两件事揉进一句话。
+            - speaker 显示为「对方（群成员未知）」时不要臆测具体是谁，需要点名就用已知昵称。
         """.trimIndent() else ""
         val styleScene = if (!dev.jev.wechatmood.core.ModulePrefs.styleProfileEnabled())
             "本轮不使用口吻画像（用户已关闭）：语气按所选身份和场景自然拿捏，不要刻意模仿某个人。"
@@ -214,6 +218,7 @@ object ReplyProtocol {
             .put("voice_transcripts", context.messages.count { it.voiceState == VoiceState.READY })
             .put("unavailable_voice", context.messages.count { it.voiceState == VoiceState.FAILED })
             .put("relationship", JSONObject().put("id", relationship.id).put("label", relationship.displayLabel(custom)))
+            .put("is_group", context.talker.endsWith("@chatroom", ignoreCase = true))
     }
 
     /** 低于这个自评分的档案只在界面里提示，不参与生成。 */

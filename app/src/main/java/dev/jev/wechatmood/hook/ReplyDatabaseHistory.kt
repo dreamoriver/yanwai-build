@@ -23,6 +23,7 @@ import dev.jev.wechatmood.core.AnalysisAccountScopes
 
 /** Reuses WeChat's open WCDB handle. Never opens files, obtains keys, writes, or closes its database. */
 object ReplyDatabaseHistory {
+    private val SCOPE_PATTERN = Regex("[0-9a-f]{64}")
     /** 每个库是不是主库；弱键，库对象回收后一起消失。命中路径只碰这张表，不占全局监视器。 */
     private val known: MutableMap<Any, Boolean> = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val handles = ArrayList<WeakReference<Any>>()
@@ -37,6 +38,13 @@ object ReplyDatabaseHistory {
     fun resetAccountScope() = accountScopes.reset()
     private fun scope(db: Any): String? = (db.javaClass.getMethod("getPath").invoke(db) as? String)
         ?.replace('\\', '/')?.takeIf { it.endsWith("/EnMicroMsg.db") }?.let { AnalysisCacheKey.digest(it) }
+
+    /** 当前已打开库的账号摘要集合；判断一条档案是不是眼前这些账号的。 */
+    fun currentAccountScopes(): Set<String> = synchronized(this) {
+        openedDatabases().mapNotNull { db -> runCatching { scope(db) }.getOrNull() }.toSet()
+    }
+
+    private fun openedDatabases(): List<Any> = synchronized(this) { handles.mapNotNull { it.get() } }
 
     /**
      * 只保留与当前账号匹配的库。
@@ -1101,7 +1109,12 @@ object ReplyDatabaseHistory {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val active = coroutineContext
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
-        val sources = databases.map { db -> ReplyHistoryQuery { sql, args ->
+        // 账号确认了才过滤；没确认时保持原行为（调用方用屏幕上的锚点自己核一遍）。
+        // 切账号后旧库可能还开着，不过滤就会把另一个账号的历史当成本次回复的上下文。
+        val scoped = accountScope?.takeIf { it.matches(SCOPE_PATTERN) }
+            ?.let { databasesForScope(databases, it) } ?: databases
+        if (scoped.isEmpty() && databases.isNotEmpty()) MoodLog.w("REPLY_HISTORY_SCOPE_EMPTY opened=" + databases.size)
+        val sources = scoped.map { db -> ReplyHistoryQuery { sql, args ->
             active.ensureActive()
             check(db.javaClass.getMethod("isOpen").invoke(db) == true)
             val cursor = query(db, sql, args)
@@ -1124,7 +1137,7 @@ object ReplyDatabaseHistory {
         val named = nameGroupSpeakers(read, scope)
         // 真正被换掉名字的条数：替换前 speaker 必须还是 senderId，不能拿「本来就有名字」的页面消息充数。
         val renamed = named.messages.zip(read.messages).count { (after, before) -> after.speaker != before.speaker }
-        MoodLog.i("REPLY_HISTORY_RESULT requested=$limit handles=${databases.size} source=${named.source} " +
+        MoodLog.i("REPLY_HISTORY_RESULT requested=$limit handles=${scoped.size}/${databases.size} source=${named.source} " +
             "count=${named.messages.size} trimmed=${named.trimmed} " +
             "took=${android.os.SystemClock.elapsedRealtime() - startedAt}ms " +
             "quoted=${named.messages.count { message -> message.text.startsWith("【引用") }} " +
