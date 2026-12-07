@@ -57,9 +57,9 @@ internal class SnippetUi(private val activity: Activity) {
             addView(listContainer)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("新增片段", primary = true) { edit(null) },
+        column.addView(kit.filled("新增片段") { edit(null) },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
-        column.addView(theme.action("关闭", quiet = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) })
 
         dialog.setContentView(root)
@@ -73,7 +73,7 @@ internal class SnippetUi(private val activity: Activity) {
         // show 之前定宽度，否则会先按内容宽度露半屏再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         sheet = dialog
-        dialog.show()
+        kit.show(dialog)
         MoodLog.i("SNIPPET_OPEN")
         reload()
     }
@@ -95,11 +95,8 @@ internal class SnippetUi(private val activity: Activity) {
             listContainer.addView(kit.body("还没有片段。把常用的话存进来，下次点一下就复制。"))
             return
         }
-        items.forEach { snippet ->
-            listContainer.addView(row(snippet), LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = theme.dp(8)
-            })
-        }
+        val box = kit.group(listContainer)
+        items.forEach { snippet -> kit.addRow(box, row(snippet)) }
     }
 
     /** 整行点击=复制；行尾「⋯」或长按=编辑/删除。 */
@@ -107,8 +104,8 @@ internal class SnippetUi(private val activity: Activity) {
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(theme.dp(12), theme.dp(10), theme.dp(8), theme.dp(10))
-            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
+            setPadding(theme.dp(14), theme.dp(11), theme.dp(8), theme.dp(11))
+            // 卡片底和行间细线由 kit.group/addRow 统一给，行自己不再画边框。
             minimumHeight = theme.dp(ReplyMetrics.TAP)
             isClickable = true
             isFocusable = true
@@ -222,7 +219,7 @@ internal class SnippetUi(private val activity: Activity) {
         column.addView(textField, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
         val hint = kit.status("")
         column.addView(hint)
-        column.addView(theme.action("保存", primary = true) {
+        column.addView(kit.filled("保存") {
             val text = textField.text.toString().trim()
             when {
                 text.isEmpty() -> hint.text = "写一句要复制的话再保存"
@@ -248,6 +245,7 @@ internal class SnippetUi(private val activity: Activity) {
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // 键盘弹起来时把输入框顶上来，多行正文别被键盘挡住。
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // 这是从「话术片段」里再弹出来的编辑页（三级），关掉它不该触发返回到附加面板。
         dialog.show()
         textField.requestFocus()
     }

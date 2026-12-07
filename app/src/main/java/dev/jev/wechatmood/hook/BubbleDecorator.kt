@@ -73,7 +73,7 @@ object BubbleDecorator {
         val value = mood?.let {
             AnalysisCardText.format(it, row.resources.displayMetrics.density,
                 state.width - state.view.paddingLeft - state.view.paddingRight,
-                state.view.paint, display)
+                state.view.paint, display, row.context)
         } ?: SignalAnalyzer.failure(key)?.let {
             "${JevProtocol.header}\n分析失败：$it\n点击内容重试"
         } ?: "${JevProtocol.header}\n" + when {
@@ -97,9 +97,9 @@ object BubbleDecorator {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(AnalysisPopupPalette.BACKGROUND)
+                setColor(AnalysisPopupPalette.background(context))
                 setCornerRadius(dp(root, 18).toFloat())
-                setStroke(dp(root, 1), AnalysisPopupPalette.BORDER)
+                setStroke(dp(root, 1), AnalysisPopupPalette.border(context))
             }
         }
         val header = LinearLayout(context).apply {
@@ -110,7 +110,7 @@ object BubbleDecorator {
             text = "言外 · 意图解读"
             textSize = 16f
             gravity = Gravity.CENTER_VERTICAL
-            setTextColor(AnalysisPopupPalette.FOREGROUND)
+            setTextColor(AnalysisPopupPalette.foreground(context))
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
             contentDescription = "意图解读，拖动标题可移动悬浮窗"
         }
@@ -119,7 +119,7 @@ object BubbleDecorator {
             text = "×"
             textSize = 28f
             gravity = Gravity.CENTER
-            setTextColor(AnalysisPopupPalette.FOREGROUND)
+            setTextColor(AnalysisPopupPalette.foreground(context))
             contentDescription = "关闭意图悬浮窗"
             isFocusable = true
             setOnClickListener { clearAll() }
@@ -128,7 +128,7 @@ object BubbleDecorator {
         box.addView(header)
         val text = TextView(context).apply {
             textSize = 14f
-            setTextColor(AnalysisPopupPalette.FOREGROUND)
+            setTextColor(AnalysisPopupPalette.foreground(context))
             setPadding(dp(root, 14), dp(root, 8), dp(root, 14), dp(root, 14))
             setLineSpacing(dp(root, 3).toFloat(), 1f)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES

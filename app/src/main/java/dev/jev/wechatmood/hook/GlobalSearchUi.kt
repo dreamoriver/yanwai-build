@@ -42,7 +42,7 @@ internal class GlobalSearchUi(private val activity: Activity) {
     private var sheet: Dialog? = null
 
     /** 状态行放在列表下面：搜索结果的反馈要贴近结果本身，不能只在顶部闪一下。 */
-    private val statusText: TextView = kit.status("只搜本机已整理的内容")
+    private val statusText: TextView = kit.status("").apply { visibility = View.GONE }
     private var hits: List<SearchHit> = emptyList()
     private var query = ""
 
@@ -95,7 +95,7 @@ internal class GlobalSearchUi(private val activity: Activity) {
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
         column.addView(statusText)
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
 
         dialog.setContentView(root)
@@ -110,6 +110,8 @@ internal class GlobalSearchUi(private val activity: Activity) {
                 sheet = null
                 scope.cancel()
             }
+            // 关掉搜索结果后回到上一级（附加面板），而不是把人直接丢回聊天页。
+            PanelNav.closed()
         }
         // show 之前就定好宽度：放到 onShow 里设置会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -156,8 +158,11 @@ internal class GlobalSearchUi(private val activity: Activity) {
     private fun renderIdle() {
         listContainer.removeAllViews()
         listContainer.addView(kit.body("输入关键词开始搜索"))
-        listContainer.addView(kit.caption("搜的是已经整理出来的短句和 AI 纪要；没整理过的聊天里搜不到"))
-        showStatus("只搜本机已整理的内容", PanelTone.NEUTRAL)
+        listContainer.addView(kit.caption("搜的是已经整理出来的短句和 AI 纪要，只读本机；没整理过的聊天搜不到").apply {
+            setPadding(0, theme.dp(4), 0, 0)
+        })
+        // 原来这里还有第三句「只搜本机已整理的内容」，跟上面那句说的是同一件事，去掉。
+        statusText.visibility = View.GONE
     }
 
     private fun renderLoading() {
@@ -183,15 +188,16 @@ internal class GlobalSearchUi(private val activity: Activity) {
             return
         }
         showStatus("找到 " + hits.size + " 条 · 点一下复制，长按看全文", PanelTone.SUCCESS)
-        hits.forEach { hit ->
-            listContainer.addView(hitRow(hit), LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = theme.dp(8)
-            })
-        }
+        val box = kit.group(listContainer)
+        hits.forEach { hit -> kit.addRow(box, hitRow(hit)) }
     }
 
     private fun hitRow(hit: SearchHit): View {
-        val card = kit.card()
+        // 行式排版：卡片底与行间细线由 kit.group/addRow 统一给。
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12))
+        }
         card.addView(theme.label(nameOf(hit), ReplyMetrics.TEXT_ITEM, theme.ink, bold = true))
         card.addView(theme.label(metaOf(hit), ReplyMetrics.TEXT_CAPTION, theme.accent).apply {
             setPadding(0, theme.dp(2), 0, 0)
@@ -248,11 +254,11 @@ internal class GlobalSearchUi(private val activity: Activity) {
             addView(kit.body(hit.text).apply { setTextIsSelectable(true) })
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2))
-        column.addView(theme.action("复制", primary = true) {
+        column.addView(kit.filled("复制") {
             copy(hit)
             sheet.dismiss()
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
-        column.addView(theme.action("关闭", quiet = true) { sheet.dismiss() },
+        column.addView(kit.textAction("关闭") { sheet.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
         sheet.setContentView(root)
         // 记住这一层：主面板被关掉或界面销毁时不能留一个没有父窗口的弹层。

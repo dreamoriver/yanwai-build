@@ -53,10 +53,26 @@ object StatsFilter {
         HOUR24("最近 24 小时", 24 * 60L * 60 * 1000),
         TODAY("今天", -1),
     }
+    /**
+     * 图片和视频读不读。
+     *
+     * 老行为是每次总结都无条件读 5 张图 + 3 条视频：每张一次视觉调用、整段素材还要
+     * 等进度条跑完。文字够多的群，图和视频本来就不是信息主体，读它等于白花时间和 token。
+     * 默认 AUTO：只有这段窗口里可读的文字凑不够才补最近几条媒体。
+     */
+    enum class Media(val label: String, val short: String) {
+        AUTO("自动 · 文字少才看", "自动"),
+        ALL("图片和视频都看", "都看"),
+        NONE("只看文字", "只看文字"),
+    }
     // 时段默认「今天」；条数默认全部，之前默认 20 条，总结就只能看到十几条消息。
     var range: Range = Range.TODAY
     var limit: Int = 0
+    var media: Media = Media.AUTO
     val limitLabel: String get() = if (limit == 0) "该时段全部" else "最近 $limit 条"
+    /** 筛选条三格并排，每格只剩三分之一宽：条数在格子里得用短说法。 */
+    val limitShortLabel: String get() = if (limit == 0) "全部" else "最近 $limit 条"
+    val mediaLabel: String get() = media.short
 
     fun sinceMillis(now: Long = System.currentTimeMillis()): Long = when (range) {
         Range.HOUR -> now - Range.HOUR.millis
@@ -350,18 +366,24 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         val dialog = Dialog(activity).also { this.dialog = it }
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(theme.dp(20), theme.dp(18), theme.dp(20), theme.dp(18))
-            background = theme.shape(theme.surface, ReplyMetrics.RADIUS_PANEL, theme.border)
+            setPadding(theme.dp(20), theme.dp(16), theme.dp(20), theme.dp(14))
+            // 贴底面板：顶圆底直 + 拖拽条，和 M3 的 ModalBottomSheet 同形。
+            background = theme.sheetShape(theme.surface, ReplyMetrics.RADIUS_SHEET)
         }
         body.addView(kit.heading(if (context.talker.endsWith("@chatroom")) "群聊统计" else "聊天统计"))
         val filters = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, theme.dp(10), 0, 0)
         }
-        val rangePill = filterPill("时段 · ${StatsFilter.range.label}") { pickRange() }
-        val limitPill = filterPill("条数 · ${StatsFilter.limitLabel}") { pickLimit() }
-        filters.addView(rangePill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = theme.dp(8) })
-        filters.addView(limitPill, LinearLayout.LayoutParams(0, -2, 1f))
+        // 三格等宽后每格只有三分之一宽：去掉「时段 ·」「条数 ·」这类前缀，
+        // 换行号只留给真正需要区分的部分，否则每格都被省略号截一半。
+        val rangePill = filterPill("${StatsFilter.range.label} ▾") { pickRange() }
+        val limitPill = filterPill("${StatsFilter.limitShortLabel} ▾") { pickLimit() }
+        val mediaPill = filterPill("媒体 ${StatsFilter.mediaLabel} ▾") { pickMedia() }
+        // 三格等宽：媒体档位是新加的第三项，两格排版放不下。
+        filters.addView(rangePill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = theme.dp(6) })
+        filters.addView(limitPill, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = theme.dp(6) })
+        filters.addView(mediaPill, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(filters)
         // 「共 N 条 / M 人发言」已经是大字里的数字，这里只留数据范围和人均，不重复。
         // 首轮统计在后台算：还没结果时先写「正在统计…」，算完由 refreshNumbers 换成真数字。
@@ -378,7 +400,9 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
 
         val numbers = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, theme.dp(14), 0, theme.dp(6))
+            // 六格数字原来是裸排的，看不出它们属于同一条数据；包一层卡片底才像一个整体。
+            setPadding(theme.dp(4), theme.dp(12), theme.dp(4), theme.dp(12))
+            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD)
         }
         // 上面就是全部的统计，下面只留成员表：条数和人数写在数据范围那一行，这里按类型分格。
         val cells = (dev.jev.wechatmood.reply.GroupStatsCalculator.KIND_LABELS.map { number(it.second) } +
@@ -433,7 +457,7 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             aiButton.isEnabled = true
             if (scrollToBottom) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
-        aiButton = theme.action(aiButtonLabel(), primary = true) {
+        aiButton = theme.filled(aiButtonLabel()) {
             // 素材、范围、名字、统计都在点击这一刻拍照：请求期间界面怎么变，这一轮说的还是同一份数据。
             val epoch = ++analysisEpoch
             val requestPool = selectedMessages()
@@ -478,8 +502,9 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             analysisJob = null
             // 后台重算：切筛选时先留着旧数字（面板不闪空白），算完由 refreshNumbers 换掉。
             recomputeStats()
-            rangePill.text = "时段 · ${StatsFilter.range.label}"
-            limitPill.text = "条数 · ${StatsFilter.limitLabel}"
+            rangePill.text = "${StatsFilter.range.label} ▾"
+            limitPill.text = "${StatsFilter.limitShortLabel} ▾"
+            mediaPill.text = "媒体 ${StatsFilter.mediaLabel} ▾"
             spanLine.text = spanLineText()
             captionLine(sourceLine, sourceNote)
             // 上一周期的数还没查：先收起对比行，等 reloadDb 里数完再显示，别拿旧窗口的结论配新数字。
@@ -547,7 +572,7 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
                 renderingImage = false
             }
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(theme.action("关闭", quiet = true) { dialog.dismiss() },
+        actions.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(0, -2, 1f))
         // 导出 CSV：单独一行放在底栏上方，底栏那三个按钮不会被挤窄；状态行紧贴按钮下面。
         val exportStatus = kit.status("").apply { visibility = View.GONE }
@@ -559,8 +584,10 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         actions.setPadding(theme.dp(20), theme.dp(8), theme.dp(20), theme.dp(14))
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = theme.shape(theme.surface, ReplyMetrics.RADIUS_PANEL, theme.border)
+            // 贴底面板：顶圆底直；拖拽条挂在这里而不是滚动内容里，滚动时不会跟着跑掉。
+            background = theme.sheetShape(theme.surface, ReplyMetrics.RADIUS_SHEET)
         }
+        root.addView(kit.handleBar(), LinearLayout.LayoutParams(-1, -2))
         body.background = null
 
         scroll = android.widget.ScrollView(activity).apply {
@@ -587,7 +614,6 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(ReplyMetrics.DIM)
         }
-        dialog.setOnDismissListener { scope.cancel() }
         // 后台算完回到主线程只换文字，不重建窗口；表格与活跃时段跟着新数字重画一遍。
         refreshNumbers = {
             spanLine.text = spanLineText()
@@ -598,7 +624,7 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             renderActiveHours(activeBox)
         }
         recomputeStats()
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
 
         // 昵称在数据库里，异步查一次再替换 wxid；同范围的分析结果还在的话直接摆出来。
         scope.launch {
@@ -825,22 +851,24 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         - 引用克制，最多引两句原话；能说清的地方就不引。引号里必须是素材原文照抄，不能改写。
         - 小事不写。只有一两句寒暄、没结论的插科打诨，半句带过或者干脆不写。
         - 宁可漏，不要全。漏掉边角话题没关系，主线错了才叫失败。
+        - 话题多的时候按这个顺序留，排不上号的直接丢：说话的人多 > 消息密集 > 有结论或有分歧 > 其它。
+          丢掉的合起来半句带过（「还零星提了几句……」），没人要求每条都点到。
+        - 「嗯」「哈哈」「收到」「好的」「？」这类应声、纯表情、语音条占位都不算发言，
+          别当成谁在表达观点，也别拿来凑话题。
         - 素材少就写短，别硬凑：不到 40 条消息就老实写短；只是日常闲聊，就照实说在聊什么，别硬编冲突。
         - 没交代结果的事，写成还悬着、没下文，不要替他们补结局。
-        - 【图片：…】是识别出来的描述，可以当内容用，但可能认错；金额、人名这类硬事实，素材正文没确认就别断言。
-          【图片，未识别】和 [媒体] 是读不到内容的占位，不要猜。
+        - 图片和视频是配角，不是内容。只有这件事本身就在说这张图 / 这段视频时才写一句
+          （有人拿截图当证据、发图来问对不对、视频里当场出了事），而且只写真正看到的东西：
+          画面里有的人和动作。看不到的前因后果、台词、结局都不补。
+          其余一律当没看见：群里顺手甩的图、随手发的视频、表情包、转发的海报——
+          不提、不数条数、不写「还发了几张图」「还有人发了视频」，也不为了表明看过而硬塞一句。
+          这次没读出内容的（只写着【图片】【视频】【表情】，或标了未识别），同样当没看见。
+        - 媒体不进正文口径：正文里不要出现图片、视频的条数，也别评价图多图少。
         - 链接、公众号文章、文件和文档（Word、PPT、Excel、PDF、压缩包等）在素材里只有标题或文件名，正文和文件内容都没读过。
           可以说「有人转了篇讲 X 的文章」「有人发了个叫「预算.xlsx」的表」，但不要总结文章内容，
           也不要补标题、文件名里没有的数字、时间或结论。
         - 语音已转写的按普通发言读；「【语音，未转写】」「【语音未能转写，内容未知】」读不到内容，
           不要猜它说了什么，也不要提「转写」「占位」「系统状态」，不要因为素材少就吐槽或编内容。
-        - 【视频：…】【小视频：…】是抽关键帧认出来的画面内容，可以当内容用：说画面里真有的场景、
-          人物和动作。但只看到几个瞬间，看不到完整过程，不要替它补前后的动作、结局或台词。
-          素材里有几条带描述的视频，正文就要点到几条：每条各用一句话说清它是什么画面、跟群里
-          在聊的哪件事有关，不要合并成「还发了几条视频」一句带过。这是本提示词里唯一要求点全的
-          东西，其余话题照旧按上面「宁可漏，不要全」取舍。
-          【视频】【小视频】【表情】【系统消息】只写着类型，说明这次没读到内容：可以提「有人发了个视频」，
-          不要猜拍了什么、说了什么，也不要把「媒体」「占位」这些词写进正文。
         - 转账的金额和备注是消息里真有的，可以写；红包只有祝福语、没有金额，不要猜金额，
           也不要写「金额未知」这种话。
         - 转账素材里的「转出」「转入」是方向，照原样写，不要写反；金额照抄——0.01 就是 0.01 元，
@@ -895,6 +923,9 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         硬性要求：
         - 统计行只用来判断热度：可以说谁说得最多，但不要报条数、人数这些数字。
         - 态度要落在具体的人和事上，别空泛地夸「这群人真有意思」。
+        - 素材里如果有谁在群里点我的名、问我话、或者派活给我，用半句点出来 —— 这是旁人转述里
+          最该让我看见的东西。没有就一个字都不提，不要为了凑一条去编。
+        - 群里已经定下来的事（谁去做、什么时候）用一句说清；没定下来的写成本来还没定，不替他们定。
         __SHARED_RULES__
 
         语气像边想边说的口头转述，短句，可以带明显的偏好和情绪。
@@ -987,20 +1018,40 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         // 没转的留明确占位（未转写 / 未能转写），提示词里说清那是读不到内容，
         // 别让模型去评论占位符本身，也别让它以为「都在发语音」就是聊了什么。
         val waitingVoices = pool.count { it.text == dev.jev.wechatmood.voice.VoiceText.WAITING }
+        // 媒体档位决定这一轮读不读图片和视频。默认 AUTO 只在可读正文凑不够时才补几条，
+        // 文字充足时一张都不读：群里的图和一两条视频本来就不是信息主体，读它们要白等
+        // 最多 8 次视觉调用，还会把「顺手甩的图」写进总结。
+        // 估算用整段 pool 而不是抽样后的 pickedRows —— 抽样还没算出来，而这里要判断的是
+        // 「这个窗口本身有没有足够正文」，跟抽中哪几条无关。
+        val readableInPool = pool.count { it.text.isNotBlank() && it.voice == null }
+        val maxImages = when {
+            StatsFilter.media == StatsFilter.Media.NONE -> 0
+            StatsFilter.media == StatsFilter.Media.ALL -> MAX_STATS_IMAGES
+            readableInPool < MEDIA_TEXT_THRESHOLD -> AUTO_MEDIA_IMAGES
+            else -> 0
+        }
+        val maxVideos = when {
+            StatsFilter.media == StatsFilter.Media.NONE -> 0
+            StatsFilter.media == StatsFilter.Media.ALL -> MAX_STATS_VIDEOS
+            readableInPool < MEDIA_TEXT_THRESHOLD -> AUTO_MEDIA_VIDEOS
+            else -> 0
+        }
+        dev.jev.wechatmood.core.MoodLog.i("STATS_MEDIA_POLICY policy=" + StatsFilter.media +
+            " readable=$readableInPool images=$maxImages videos=$maxVideos")
         // 先按条数抽样，再只处理抽中的语音和图片：反过来会把最后没进素材的消息也转一遍
         // （106 条只喂 56 行时尤其明显，转了等于白等）。
         var picked = GroupTranscript.sample(pool.size)
         // 图片和合并转发的信息量集中在少数几条，按时间段抽样很容易整段漏掉；
         // 抽完再把它们补回来，并从非保留项里挤掉同样条数，总行数不变。
         val keep = buildList {
-            val images = pool.withIndex().filter { it.value.type == 3 }.map { it.index }.takeLast(MAX_STATS_IMAGES)
+            val images = pool.withIndex().filter { it.value.type == 3 }.map { it.index }.takeLast(maxImages)
             val forwards = pool.withIndex()
                 .filter { (it.value.type and 0xFFFF) == 49 && it.value.text.startsWith("聊天记录：") }
                 .map { it.index }.takeLast(MAX_STATS_FORWARDS)
             // 视频的信息量也集中在少数几条：抽完样再补回来，否则一整段可能一条都没抽到。
             val videos = pool.withIndex()
                 .filter { it.value.type == 43 || it.value.type == 62 }
-                .map { it.index }.takeLast(MAX_STATS_VIDEOS)
+                .map { it.index }.takeLast(maxVideos)
             addAll(images); addAll(forwards); addAll(videos)
         }.distinct()
         if (keep.isNotEmpty()) {
@@ -1047,10 +1098,10 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         // 能取到；识别过就写 ImageDigest 缓存，同一张图不重复调视觉模型。
         val imageRows = pickedRows.filter { it.type == 3 && it.text == "[媒体]" }.asReversed()
         val images = HashMap<Long, String>()
-        val imageBudget = minOf(imageRows.size, MAX_STATS_IMAGES)
+        val imageBudget = minOf(imageRows.size, maxImages)
         var imageIndex = 0
         // 取不到图的历史图片会 continue，限制一次最多摸这么多条，别把整段图片都遍历一遍。
-        for (row in imageRows.take(MAX_STATS_IMAGES * 4)) {
+        for (row in imageRows.take(maxImages * 4)) {
             if (imageIndex >= imageBudget) break
             val cached = dev.jev.wechatmood.reply.ImageDigest.cached(activity, context.talker, row.id)
             if (cached != null) { images[row.id] = cached; continue }
@@ -1075,7 +1126,7 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         // cached / locate 是同步磁盘读，抽帧是同步解码：这个函数跑在 Main.immediate 的协程里，
         // 压在微信主线程上一段几分钟的视频就能把界面冻住，所以每一步都显式切到 IO。
         val tasks = withContext(Dispatchers.IO) {
-            videoRows.take(MAX_STATS_VIDEOS * 4).mapNotNull { row ->
+            videoRows.take(maxVideos * 4).mapNotNull { row ->
                 // 关键帧缓存（v:）是最完整的，有就直接用，不再解码。
                 val frames = dev.jev.wechatmood.reply.VideoDigest.cached(activity, context.talker, row.id)
                 if (frames != null) { videos[row.id] = frames; return@mapNotNull null }
@@ -1093,7 +1144,7 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             }
         }
         // 分母用「真正要读的条数」：缓存命中的不算，进度才不会停在 1/3 不动。
-        val videoBudget = minOf(tasks.size, MAX_STATS_VIDEOS)
+        val videoBudget = minOf(tasks.size, maxVideos)
         var videoIndex = 0
         var byKeyframe = 0
         var byCover = 0
@@ -1206,9 +1257,11 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             if (top.isNotEmpty()) append("；发言最多：").append(top.joinToString("、"))
             if (waitingVoices > 0) append("；其中 $waitingVoices 条是语音，${transcripts.size} 条已转写成正文，其余未转写")
             val imageCount = pool.count { it.type == 3 && it.text == "[媒体]" }
-            if (imageCount > 0) append("；$imageCount 张图片，${images.size} 张已识别成文字")
+            if (imageCount > 0) append("；$imageCount 张图片，" +
+                if (maxImages == 0) "这次没读" else "${images.size} 张已识别成文字")
             val videoCount = pool.count { it.type == 43 || it.type == 62 }
-            if (videoCount > 0) append("；$videoCount 条视频，${videos.size} 条已抽关键帧识别成文字")
+            if (videoCount > 0) append("；$videoCount 条视频，" +
+                if (maxVideos == 0) "这次没读" else "${videos.size} 条已抽关键帧识别成文字")
         }
         // 长回答走非流式更稳：非流式只受读超时约束，这里单独放宽到 3 分钟。
         val client = ReplyHttpClient(HttpClients.shared.newBuilder()
@@ -1220,13 +1273,13 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         val describedVideos = videos.size
         // 推理模型会先把 max_tokens 花在 reasoning 上：日志里 1200 全被思考吃掉、正文 0 字，
         // 等于每次总结都白跑一次再重试。起始给 4000，视频多时按条加，少一次「掐断再重试」。
-        var maxTokens = 4000 + 400 * minOf(describedVideos, MAX_VIDEO_WIDEN)
+        var maxTokens = 4000
         var partial = ""
         var lastFinish = ""
         var correction = ""
-        // 群总结要把每条带画面的视频都点到：基底 500 字，每多一条视频再给 60 字，
-        // 最多放宽 MAX_VIDEO_WIDEN 条（上限 860）。私聊不涉及逐条交代，仍 330 字。
-        val textLimit = if (isGroup) 500 + 60 * minOf(describedVideos, MAX_VIDEO_WIDEN) else 330
+        // 群总结固定 500 字：不再按媒体条数放宽篇幅。图片和视频只在跟主线有关时提一句，
+        // 它们不该撑大总结，也不该当字数额度的依据。
+        val textLimit = if (isGroup) 500 else 330
         var lastIssue = ""
         val prompt = if (isGroup) groupSummaryPrompt else privateSummaryPrompt
         repeat(2) { attempt ->
@@ -1670,7 +1723,12 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         .take(20)
         .trimEnd()
 
-    private fun filterPill(label: String, action: () -> Unit): TextView = kit.pill(label, action)
+    private fun filterPill(label: String, action: () -> Unit): TextView = kit.pill(label, action).apply {
+        // 三格并排后每格只剩三分之一宽：长时段名（最近 12 小时）宁可省略也不撑破一行。
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+    }
 
     private fun pickRange() {
         val values = StatsFilter.Range.values()
@@ -1692,12 +1750,27 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
     }
 
     /**
+     * 媒体档位：图片和视频一次最多 8 次视觉调用，默认只在文字不够时才读。
+     * 换档等于换素材，缓存 key 里带上它，否则切回自动档会读到上一次配了媒体的结论。
+     */
+    private fun pickMedia() {
+        val options = StatsFilter.Media.values()
+        kit.picker("图片和视频", options.map { it.label },
+            options.indexOf(StatsFilter.media)) { which ->
+            StatsFilter.media = options[which]
+            dev.jev.wechatmood.core.MoodLog.i("STATS_FILTER media=${StatsFilter.media}")
+            onFilterChanged?.invoke()
+        }
+    }
+
+    /**
      * 分析结果的缓存口径：聊天对象 + 时段 + 条数 + 素材首尾 id。
      * 数据变了（新消息进来）key 就变，不会把旧的观察当现在。
      */
     private fun selectedKey(pool: List<dev.jev.wechatmood.reply.ReplyMessage>,
         range: StatsFilter.Range = StatsFilter.range, limit: Int = StatsFilter.limit): String =
-        context.talker + "|" + (accountScope ?: "-") + "|" + range + "|" + limit + "|" + pool.size + "|" +
+        context.talker + "|" + (accountScope ?: "-") + "|" + range + "|" + limit + "|" + StatsFilter.media + "|" +
+            pool.size + "|" +
             (pool.firstOrNull()?.id ?: 0) + "-" + (pool.lastOrNull()?.id ?: 0)
 
     /** 同一范围的分析结果还在的话直接复用，切筛选来回、关窗再打开都不必重新花钱。 */
@@ -1735,8 +1808,14 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
         const val MAX_STATS_IMAGES = 5
         /** 一次分析最多看这么多条视频：每条抽 4–6 帧，同样是一次视觉调用，最近优先。 */
         const val MAX_STATS_VIDEOS = 3
-        /** 逐条交代视频时最多放宽这么多条：每条 60 字，再多就靠模型自己压缩，不让总结无限长。 */
-        const val MAX_VIDEO_WIDEN = 6
+        /**
+         * 自动档的判定线：窗口里可读正文少于这个数，才认为这群主要靠图说话，补几条媒体。
+         * 25 条大约是一次十来分钟的对话，再少就说明文字确实没承载信息。
+         */
+        const val MEDIA_TEXT_THRESHOLD = 25
+        /** 自动档只补这几条：够判断「这波图是在说什么」，又不至于整段都扫一遍。 */
+        const val AUTO_MEDIA_IMAGES = 2
+        const val AUTO_MEDIA_VIDEOS = 1
         /** 抽样后至少保留这几条合并转发：一条能带出好几段对话，被抽掉最可惜。 */
         const val MAX_STATS_FORWARDS = 3
         /** 进程内转写缓存：同一条语音（msgId 全局唯一）不带重复跑原生转写。 */
@@ -1747,7 +1826,9 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
     /** 数字块：整块排版固定，只把数字视图交出去，换筛选时改文字不重排。 */
     private fun number(label: String): Pair<LinearLayout, TextView> {
         val value = TextView(activity).apply {
-            textSize = 20f
+            // 六格并排，数字要压得住标签：22sp + 负字距，读数时先看到数再看是哪一类。
+            textSize = 22f
+            letterSpacing = -0.02f
             setTextColor(theme.ink)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
@@ -1755,12 +1836,13 @@ internal class GroupStatsUi(private val activity: Activity, private val context:
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             minimumHeight = theme.dp(ReplyMetrics.TAP)
-            setPadding(0, theme.dp(6), 0, theme.dp(6))
+            setPadding(0, theme.dp(4), 0, theme.dp(4))
             addView(value)
             addView(TextView(activity).apply {
                 text = label
                 textSize = ReplyMetrics.TEXT_CAPTION
                 setTextColor(theme.muted)
+                setPadding(0, theme.dp(2), 0, 0)
             })
         }
         return box to value

@@ -74,7 +74,8 @@ class ReplyHttpClient(private val client: Call.Factory = HttpClients.shared.newB
                 }
                 // 输出被截断说明 max_tokens 不够，放宽上限重试一次，比让用户手动点重试好。
                 if (message.contains("截断")) {
-                    return once(settings, JSONObject(payload.toString()).put("max_tokens", 2400), parse, onPartial, kind)
+                    // 已经给到 3000 还截断，说明对面是长思考模型：一次给足，别再挤牙膏。
+                    return once(settings, JSONObject(payload.toString()).put("max_tokens", 6000), parse, onPartial, kind)
                 }
                 if (imageFallback && hasImage(payload)) {
                     // 图片必须最先回退：若先去掉 response_format / stream_options，重试仍带着图片，
@@ -152,6 +153,11 @@ class ReplyHttpClient(private val client: Call.Factory = HttpClients.shared.newB
                             }
                             val body = requireNotNull(reply.body) { "模型没有返回内容，请重试" }
                             val streaming = payload.optBoolean("stream") && body.contentType()?.toString()?.contains("event-stream") == true
+                            if (!streaming) {
+                                // 只记标量与状态码：正文不进日志，避免把聊天内容落盘。
+                                MoodLog.i("REPLY_DONE max_tokens=" + payload.optInt("max_tokens") +
+                                    " code=" + reply.code + " bytes=" + (reply.header("Content-Length") ?: "-"))
+                            }
                             if (streaming) streamBody(body, onPartial, kind) else {
                                 dev.jev.wechatmood.core.MoodLog.i("REPLY_STREAM off type=${body.contentType()}")
                                 readWhole(body, kind)

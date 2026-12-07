@@ -83,6 +83,14 @@ class ReplyHostUi(private val activity: Activity,
     private var targetFocusId: Long = 0
     private var targetImage: String? = null
     /** 长按视频时定位到的 mp4：本体没下载过就为空，退回封面那张图。 */
+    /**
+     * 「帮我回」只读文字：语音不转写、图片不抓图、视频不抽帧。
+     *
+     * 一条语音最多等 30 秒、抽帧要一两秒、看图要一次模型调用 —— 加起来就是用户说的
+     * 「每次都要等很久」。群聊纪要/合并转发走的是另一条路径，不受这里影响。
+     */
+    private val textOnly = true
+
     private var targetVideo: java.io.File? = null
     /** 本轮视频抽关键帧得到的一句话描述，生成时随提示词带上，并写进 VideoDigest 缓存。 */
     private var targetVideoDigest: String? = null
@@ -165,7 +173,7 @@ class ReplyHostUi(private val activity: Activity,
                 setPadding(0, theme.dp(8), 0, 0)
             })
         }
-        box.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        box.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
         dialog.setContentView(box)
         dialog.window?.apply {
@@ -384,8 +392,12 @@ class ReplyHostUi(private val activity: Activity,
             ?.hideSoftInputFromWindow(it.windowToken, 0) }
         val theme = ReplyTheme(activity)
         fun dp(value: Int) = theme.dp(value)
+        // primary 走全局同款的实心主按钮（FilledButton），其余走原来的次级样式：
+        // 一个面板里只该有一个「按这里」，主次从形状和填充就分得出来，不用靠颜色猜。
         fun action(text: String, primary: Boolean = false, quiet: Boolean = false, click: () -> Unit = {}) =
-            theme.action(text, primary, quiet) {
+            if (primary) theme.filled(text) {
+                runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
+            } else theme.action(text, primary = false, quiet) {
                 runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
             }
         fun line() = View(activity).apply { setBackgroundColor(theme.border) }
@@ -415,64 +427,87 @@ class ReplyHostUi(private val activity: Activity,
                 super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
             }
         }.apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(10))
-            background = theme.shape(theme.surface, 24); elevation = dp(12).toFloat(); isFocusableInTouchMode = true
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(6))
+            // 贴底抽屉：顶圆底直。四角全圆会露出两条缝，看起来像浮在半空的方块。
+            background = theme.sheetShape(theme.surface, 24); isFocusableInTouchMode = true
         }
         body.addView(View(activity).apply { background = theme.shape(theme.border, 2) },
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
         val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         val title = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(theme.label("帮我回", 18f, bold = true))
-            addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师", 11f, theme.muted))
+            // 副标题「言外 x.x.x · 狗头军师」常驻一行、不提供任何当次操作信息，去掉；
+            // 版本号在设置页和自检里都能看到。
+            addView(theme.label("帮我回", 20f, bold = true))
         }
         heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(action("关闭", quiet = true) { window.dismiss() }, LinearLayout.LayoutParams(dp(56), dp(48)))
+        // 「关闭」两个字常驻右上角一块 56dp 的按钮位，读起来像第二个动作。
+        // 抽屉右上本来就是返回区：一个 ✕ 就够，也不再跟下面的主按钮抢注意力。
+        // 颜色用 muted：绿色留给真正的主操作，满屏都是强调色等于没有强调。
+        heading.addView(action("✕", quiet = true) { window.dismiss() }.apply {
+            textSize = 17f
+            setTextColor(theme.muted)
+            contentDescription = "关闭"
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
         body.addView(heading)
         val progress = ReplyLoadingView(activity, theme)
         body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
         val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
-        val roleRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份 ▾"
-            else "${composition.relationship.displayLabel(composition.customRelationship)} ▾"
-        val rolePicker = action(roleLabel()).apply { maxLines = 1 }
+        // 身份和参考条数是「这一轮按什么算」，不是结果的一部分：常驻在标题下面，不进滚动区。
+        // 原来两格等分、各自居中，中间一道大裂缝，读起来像两个孤立的 tab；
+        // 改成一行左对齐的小胶囊，视觉上是一句话的两个取值。
+        val roleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(8))
+        }
+        fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份"
+            else composition.relationship.displayLabel(composition.customRelationship)
+        val rolePicker = theme.chip(roleLabel() + " ▾") { }
         rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
-        val historyPicker = action("参考最近 ${composition.historyLimit} 条 ▾").apply { maxLines = 1 }
-        // 两格等宽；字号在 10–13sp 之间自适应，避免长身份名被截断。
-        listOf(rolePicker, historyPicker).forEach { button ->
-            button.textSize = 12f
-            button.setPadding(dp(6), dp(6), dp(4), dp(6))
-            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
-                button, 10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        val historyPicker = theme.chip("最近 ${composition.historyLimit} 条 ▾") { }
+        roleRow.addView(rolePicker, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        roleRow.addView(historyPicker, LinearLayout.LayoutParams(-2, -2))
+        body.addView(roleRow, body.indexOfChild(heading) + 1)
+        // 原来是「角色背景 ▾」「本次补充 ▾」两个并排的折叠行，展开后是两个长得
+        // 一模一样的两行输入框——读的人分不出差别，只觉得同一个界面点了两次。
+        // 合成一个「这次怎么回 ▾」：收起时一行说清回谁、怎么说，展开后两个字段各带前置标签。
+        var composeExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
+        val composeToggle = action("这次怎么回 ▾", quiet = true).apply {
+            textSize = 14f
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            // 卡片头用正文色而不是强调色：绿色留给主按钮，一行白字本身就够当标题。
+            setTextColor(theme.ink)
+            minHeight = dp(40)
+            setPadding(dp(2), dp(4), dp(2), dp(4))
         }
-        roleRow.addView(rolePicker, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        roleRow.addView(historyPicker, LinearLayout.LayoutParams(0, -2, 1f))
-        results.addView(roleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
-        var instructionExpanded = false
-        val roleToggle = action("角色背景 ▾", quiet = true)
-        val instructionToggle = action("本次补充 ▾", quiet = true)
-        val disclosureRow = LinearLayout(activity)
-        listOf(roleToggle, instructionToggle).forEachIndexed { index, toggle ->
-            toggle.textSize = 12f; toggle.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            toggle.maxLines = 2; toggle.ellipsize = android.text.TextUtils.TruncateAt.END
-            toggle.setPadding(dp(4), dp(4), dp(4), dp(4))
-            disclosureRow.addView(toggle, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index == 0) rightMargin = dp(8) })
+        // 一张卡装住「这次怎么回」：头一行可点，展开后两个字段留在这张卡里。
+        // 原来这两块直接铺在抽屉底上，只靠 margin 硬分，整屏看起来糊成一片、没有层次。
+        val composeCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(2), dp(14), dp(4))
+            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
         }
-        results.addView(disclosureRow)
+        results.addView(composeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        composeCard.addView(composeToggle, LinearLayout.LayoutParams(-1, -2))
         val roleEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        results.addView(roleEditor, LinearLayout.LayoutParams(-1, -2))
+        composeCard.addView(roleEditor, LinearLayout.LayoutParams(-1, -2))
         val customRole = EditText(activity).apply {
             hint = "填写对方名称或身份，如：小林、前同事"
             contentDescription = "自定义对方身份，最多 ${ReplyRelationship.MAX_CUSTOM_LENGTH} 字"
             textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
             inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(true); minHeight = dp(48)
             filters = arrayOf(InputFilter.LengthFilter(ReplyRelationship.MAX_CUSTOM_LENGTH)); isSaveEnabled = false
-            setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+            setPadding(dp(12), dp(12), dp(12), dp(12)); background = theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
             setText(composition.customRelationship)
             visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
-            setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+            setOnFocusChangeListener { _, focused ->
+                background = if (focused) theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD, theme.accent)
+                else theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
+            }
         }
         roleEditor.addView(customRole, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val identityBackground = EditText(activity).apply {
@@ -481,33 +516,44 @@ class ReplyHostUi(private val activity: Activity,
             gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
-            setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+            setPadding(dp(12), dp(12), dp(12), dp(12)); background = theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
             setText(composition.background.text)
         }
         roleEditor.addView(identityBackground, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         var refreshFacts: (Boolean) -> Unit = {}
         val factActions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         // 按钮自己就是进度：点完立刻改字，不必去底部状态行找结果。
-        val factsAction = action("更新关系档案", quiet = true) { refreshFacts(false) }
+        val factsAction = action("更新关系档案", quiet = true) { refreshFacts(false) }.apply {
+            setTextColor(theme.muted)
+        }
         factsActionRef = factsAction
         factActions.addView(factsAction,
             LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(6) })
         factActions.addView(action("口吻画像 ▾", quiet = true) {
             showStyleProfile(StyleProfileCache.of(talker.orEmpty(), live.messages))
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        roleEditor.addView(factActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }.apply { setTextColor(theme.muted) }, LinearLayout.LayoutParams(0, dp(40), 1f))
         val instruction = EditText(activity).apply {
             hint = "这次想怎么回？如：委婉拒绝、别太正式（选填）"
             textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
             gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4; minHeight = dp(48)
-            setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+            setPadding(dp(12), dp(12), dp(12), dp(12)); background = theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
             // 不再回填上次的补充要求：旧版本曾把模型输出写进这里，回填后会被当成要求发给模型。
             setText("")
-            setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+            setOnFocusChangeListener { _, focused ->
+                background = if (focused) theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD, theme.accent)
+                else theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
+            }
         }
-        results.addView(instruction, LinearLayout.LayoutParams(-1, -2))
+        // 两个字段放进同一张卡，用一条细线分开：上面是长期设定，下面是这一次的要求。
+        // 原来它们在两个折叠行里、长得一模一样，展开哪一个都是同一个界面。
+        roleEditor.addView(kit.divider(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply {
+            topMargin = dp(2); bottomMargin = dp(8)
+        })
+        roleEditor.addView(instruction, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        // 档案和口吻画像是维护用的次要动作，放最后：夹在两个输入框中间会把它们切断。
+        roleEditor.addView(factActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
         // 草稿体检：只在输入框有文字时出现，点一下看这句会不会说错。
         var lastRewrite: String? = null
         var checkDraftAction: (() -> Unit)? = null
@@ -549,7 +595,10 @@ class ReplyHostUi(private val activity: Activity,
         draftPanel.addView(draftRewrite)
         draftPanel.addView(draftUse, LinearLayout.LayoutParams(-2, dp(44)).apply { topMargin = dp(10) })
         results.addView(draftPanel)
-        val checkDraft = action("检查输入框这句") { checkDraftAction?.invoke() }.apply { visibility = View.GONE }
+        val checkDraft = action("检查输入框这句", quiet = true) { checkDraftAction?.invoke() }.apply {
+            setTextColor(theme.muted)
+            visibility = View.GONE
+        }
         // 把「这一轮在回哪条」摆在按钮上方：没有长按的时候，用户也能看出默认目标是什么。
         val targetLine = theme.label(replyTargetText(captured), 12f, theme.muted).apply {
             maxLines = 1
@@ -557,16 +606,24 @@ class ReplyHostUi(private val activity: Activity,
             setPadding(0, dp(2), 0, dp(2))
         }
         results.addView(targetLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-        val generateButton = action("生成回复", primary = true)
-        val topicButton = action("找找话题")
+        // 「生成回复」换成实心主按钮：52dp 高、16sp 粗体、主色填充 + 反色字。
+        // 原来是浅薄荷绿配深绿字，明度高、饱和低，在深底上读起来像禁用态。
+        val generateButton = theme.filled("生成回复") { }
+        // 次级动作统一 muted：和主按钮、卡片头拉开层级，不然整屏都是绿字。
+        val topicButton = action("找找话题", quiet = true).apply { setTextColor(theme.muted) }
         val shorter = action("更简短", quiet = true)
         val generationActions = LinearLayout(activity)
-        listOf(generateButton, topicButton, checkDraft).forEachIndexed { index, button ->
-            button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
-            // Let large system fonts wrap instead of clipping an action or shrinking the touch target.
-            generationActions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index < 2) rightMargin = dp(6) })
+        generationActions.addView(generateButton, LinearLayout.LayoutParams(0, -1, 1f))
+        results.addView(generationActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        val secondaryActions = LinearLayout(activity)
+        listOf(topicButton, checkDraft).forEachIndexed { index, button ->
+            button.textSize = 12f
+            button.setPadding(dp(4), dp(2), dp(4), dp(2))
+            // 文字链不需要 48dp 那么高的行：原来那一行上下各留一大片空，看着像两个没内容的按钮。
+            button.minHeight = dp(36)
+            secondaryActions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index == 0) rightMargin = dp(6) })
         }
-        results.addView(generationActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        results.addView(secondaryActions, LinearLayout.LayoutParams(-1, -2))
         val state = theme.label("", 12f, theme.muted).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, dp(6), 0, dp(6))
@@ -585,7 +642,7 @@ class ReplyHostUi(private val activity: Activity,
         results.addView(parts)
         val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }
         results.addView(topicHint)
-        val reasonToggle = action("为什么这样回 ▾", quiet = true)
+        val reasonToggle = action("依据 ▾", quiet = true)
         val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
         reasonToggle.setOnClickListener {
             val expanded = reason.visibility != View.VISIBLE
@@ -601,7 +658,7 @@ class ReplyHostUi(private val activity: Activity,
         var simRoot = ""
         var simLines: List<SimLine> = emptyList()
         var simNote = ""
-        val simulate = action("预演反应", quiet = true) {
+        val simulate = action("预演", quiet = true) {
             if (simMode) exitSimulationRef?.invoke() else runSimulationRef?.invoke()
         }
         val resultActions = LinearLayout(activity)
@@ -654,6 +711,7 @@ class ReplyHostUi(private val activity: Activity,
         val fill = action("填入聊天框", primary = true) {
             composition.selectedText?.let { fillIntoEditor(it) }
         }
+        fill.contentDescription = "填入聊天框。填入后可自由修改，发送永远由你点"
         val copy = action("复制这条") {
             composition.selectedText?.let { text ->
                 (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -665,10 +723,8 @@ class ReplyHostUi(private val activity: Activity,
         footerActions.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         footerActions.addView(fill, LinearLayout.LayoutParams(0, -2, 1f))
         body.addView(footerActions)
-        val footerHint = theme.label("填入后可自由修改，发送永远由你点", 11f, theme.muted).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
-        }
-        body.addView(footerHint)
+        // 底部原来还有一行常驻的灰字提示（「配置已变，点上面重新生成」）。它在滚动区外，
+        // 展开输入区时被挤出屏幕、只剩半行字，反而成了最脏的一处。并进滚动区里的 state。
         var busy = false
         var failed = false
         var findingTopics = false
@@ -680,7 +736,7 @@ class ReplyHostUi(private val activity: Activity,
             composition.relationship, instruction.text.toString(), draft, date, composition.activeCustomRelationship)
         fun preview(text: CharSequence, empty: String) = text.toString().trim().replace(Regex("\\s+"), " ").take(22).ifBlank { empty }
         fun collapseEditors() {
-            roleExpanded = false; instructionExpanded = false
+            composeExpanded = false
             if (customRole.hasFocus() || identityBackground.hasFocus() || instruction.hasFocus()) {
                 body.requestFocus()
                 (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
@@ -740,32 +796,44 @@ class ReplyHostUi(private val activity: Activity,
             customRole.isEnabled = !generating
             customRole.visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
             val editingIdentity = composition.relationship != ReplyRelationship.UNSPECIFIED && !group
-            val hasRoleDetails = editingIdentity || composition.relationship == ReplyRelationship.OTHER
-            roleToggle.visibility = if (hasRoleDetails) View.VISIBLE else View.GONE
-            roleEditor.visibility = if (hasRoleDetails && roleExpanded) View.VISIBLE else View.GONE
-            instruction.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
-            roleToggle.isEnabled = !generating; instructionToggle.isEnabled = !generating
-            val roleSectionTitle = if (group) "角色名称" else "角色背景"
-            roleToggle.text = "$roleSectionTitle${if (hasUnsavedIdentityBackground()) " · 未保存" else ""} ${if (roleExpanded) "▴" else "▾"}\n" +
-                preview(if (group) customRole.text else identityBackground.text, "未填写，点此编辑")
-            instructionToggle.text = "本次补充 ${if (instructionExpanded) "▴" else "▾"}\n" + preview(instruction.text, "可选，点此填写")
-            roleToggle.contentDescription = "$roleSectionTitle，${if (roleExpanded) "已展开，点击收起" else "已收起，点击展开"}"
-            instructionToggle.contentDescription = "本次补充，${if (instructionExpanded) "已展开，点击收起" else "已收起，点击展开"}"
+            // 入口一直留着：以前「本次补充」跟身份各走一个折叠行，身份没填也能先写要求。
+            // 合并成一个之后不能让整组跟着 hasRoleDetails 消失，否则关系未指定时连补充都填不了。
+            composeToggle.visibility = View.VISIBLE
+            roleEditor.visibility = if (composeExpanded) View.VISIBLE else View.GONE
+            // 展开时把顶部那行胶囊收起来：卡片头已经写着「这次怎么回 · 恋人」，
+            // 信息不丢，而展开态多出来的 44dp 正好把底部的文字链挤出屏幕。
+            roleRow.visibility = if (composeExpanded) View.GONE else View.VISIBLE
+            composeToggle.isEnabled = !generating
+            // 收起时一行交代清楚这一次的上下文：回谁、这一句想怎么说。
+            // 两块分开折叠的时候，想确认「现在是按什么生成的」得展开两次。
+            val rolePreview = preview(if (group) customRole.text else identityBackground.text, "")
+            val instructionPreview = preview(instruction.text, "")
+            val whoLabel = composition.relationship.displayLabel(composition.customRelationship)
+            composeToggle.text = buildString {
+                append("这次怎么回")
+                if (hasUnsavedIdentityBackground()) append(" · 未保存")
+                if (whoLabel.isNotBlank()) append(" · ").append(whoLabel)
+                if (rolePreview.isNotBlank() && rolePreview != whoLabel) append(" · ").append(rolePreview)
+                if (instructionPreview.isNotBlank()) append(" → ").append(instructionPreview)
+                append(if (composeExpanded) " ▴" else " ▾")
+            }
+            composeToggle.contentDescription =
+                "这次怎么回，${if (composeExpanded) "已展开，点击收起" else "已收起，点击展开"}"
             generateButton.contentDescription = "${generateButton.text}，已读取 ${ready?.messages?.size ?: 0} 条消息"
             identityBackground.visibility = if (editingIdentity) View.VISIBLE else View.GONE
             identityBackground.isEnabled = !generating
-            rolePicker.text = roleLabel()
+            rolePicker.text = roleLabel() + " ▾"
             rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
             historyPicker.isEnabled = !generating
-            historyPicker.text = "参考最近 ${composition.historyLimit} 条 ▾"
+            historyPicker.text = "最近 ${composition.historyLimit} 条 ▾"
             historyPicker.contentDescription = "选择参考聊天消息条数，当前最近 ${composition.historyLimit} 条"
             fill.isEnabled = !generating && !reading && composition.canUse
             copy.isEnabled = fill.isEnabled
             copy.text = "复制这条"
             footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
-            footerHint.visibility = footerActions.visibility
-            footerHint.text = if (!composition.canUse) "身份、背景或参考范围已改变，请重新生成"
-                else "填入后可自由修改，发送永远由你点"
+            // 只在「配置已变、需要用户处理」时占这一行。这条提示原来固定在抽屉底部，
+            // 展开输入区时会被窗口边缘裁掉半行；改成写进 state，它就落在滚动区里，跟着内容走。
+            if (!composition.canUse && state.text.isBlank()) state.text = "配置已变，点上面重新生成"
             state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
             if (window.isShowing) fitWindow()
             // GONE 时剩下的两格按 weight 平分整行；有文字时三格三等分。
@@ -780,24 +848,20 @@ class ReplyHostUi(private val activity: Activity,
                 reason.visibility = View.GONE
                 targetLine.visibility = View.GONE
                 generationActions.visibility = View.GONE
+                secondaryActions.visibility = View.GONE
                 footerActions.visibility = View.GONE
-                footerHint.visibility = View.GONE
             } else {
                 parts.visibility = View.VISIBLE
                 resultActions.visibility = View.VISIBLE
                 targetLine.visibility = View.VISIBLE
                 generationActions.visibility = View.VISIBLE
+                secondaryActions.visibility = View.VISIBLE
             }
         }
-        roleToggle.setOnClickListener {
+        composeToggle.setOnClickListener {
             if (!ownsDrawer() || busy) return@setOnClickListener
-            val expand = !roleExpanded
-            collapseEditors(); roleExpanded = expand; controls(false)
-        }
-        instructionToggle.setOnClickListener {
-            if (!ownsDrawer() || busy) return@setOnClickListener
-            val expand = !instructionExpanded
-            collapseEditors(); instructionExpanded = expand; controls(false)
+            val expand = !composeExpanded
+            collapseEditors(); composeExpanded = expand; controls(false)
         }
 
         fun doRefreshFacts(auto: Boolean) {
@@ -1297,7 +1361,7 @@ class ReplyHostUi(private val activity: Activity,
             reason.text = judgeText(result?.suggestion)
             reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
             if (reason.text.isBlank()) reason.visibility = View.GONE
-            reasonToggle.text = if (reason.visibility == View.VISIBLE) "收起理由 ▴" else if (batch != null) "为什么聊这个 ▾" else "为什么这样回 ▾"
+            reasonToggle.text = if (reason.visibility == View.VISIBLE) "收起 ▴" else if (batch != null) "为什么聊这个 ▾" else "依据 ▾"
         }
         var saveRevision = 0L
         fun saveIdentity() {
@@ -1389,8 +1453,8 @@ class ReplyHostUi(private val activity: Activity,
                         composition.background = ContactBackground()
                         customRole.setText("")
                         identityBackground.setText("")
-                        roleExpanded = composition.relationship == ReplyRelationship.OTHER
-                        instructionExpanded = false
+                        // 换身份时展开这一组：换成「其他」要立刻填名字，其余情况也能顺手看看背景。
+                        composeExpanded = composition.relationship != ReplyRelationship.UNSPECIFIED
                         saveIdentity()
                         failed = false
                         renderParts(); controls(false)
@@ -1458,7 +1522,8 @@ class ReplyHostUi(private val activity: Activity,
                 try {
                     if (!verifyAccount()) { window.dismiss(); return@launch }
                     // 面板打开时的取图移到后台：主线程只碰 View 拿 bitmap，压缩和编码在 IO。
-                    val withImage = if (loaded.targetImageDataUri != null || loaded.targetMedia == null || loaded.focusMessageId <= 0) loaded
+                    val withImage = if (textOnly) loaded
+                        else if (loaded.targetImageDataUri != null || loaded.targetMedia == null || loaded.focusMessageId <= 0) loaded
                         else runCatching { MessageSniffer.captureMediaImage(loaded.focusMessageId) }.getOrNull()
                             ?.let { loaded.copy(targetImageDataUri = it) } ?: loaded
                     // 视频先找本地 mp4：有本体就不需要气泡封面那张图（封面只是第一帧）。
@@ -1478,7 +1543,9 @@ class ReplyHostUi(private val activity: Activity,
                     var voiceIndex = 0
                     val current = VoicePreparation.reply(pending,
                         existing = { source -> NativeVoiceBridge.existingText(source) },
-                        onPlan = { voiceCount = it }) { source ->
+                        onPlan = { voiceCount = it },
+                        // 只读文字：微信已保存的转写照用（那是查库，不慢），其余语音不调原生转写。
+                        maxTranscripts = if (textOnly) 0 else 3) { source ->
                         ensureActive()
                         state.text = if (voiceCount > 0) "正在转写语音 ${++voiceIndex}/$voiceCount…"
                             else "正在转写语音…"
@@ -1507,11 +1574,12 @@ class ReplyHostUi(private val activity: Activity,
                         current.messages.any { it.voiceState == VoiceState.FAILED } ->
                             "${current.messages.count { it.voiceState == VoiceState.FAILED }} 条语音未能转写，将明确标注缺失；可在条数菜单中重试。"
                         current.messages.any { it.voiceState == VoiceState.SKIPPED } ->
-                            "${current.messages.count { it.voiceState == VoiceState.SKIPPED }} 条语音本轮未转写（已到上限），切到更大条数可再读一次。"
+                            if (textOnly) "${current.messages.count { it.voiceState == VoiceState.SKIPPED }} 条语音没转写：帮我回只读文字。要看语音请用「群聊纪要」或长按那条语音单独分析。"
+                            else "${current.messages.count { it.voiceState == VoiceState.SKIPPED }} 条语音本轮未转写（已到上限），切到更大条数可再读一次。"
                         current.targetMedia != null && current.targetImageDataUri == null &&
                             current.targetVideoDigest == null ->
                             "对方这条${current.targetMedia}没有取到内容，回复会只按上下文判断。"
-                        current.historyFailure != null -> "仅读取到页面 ${current.messages.size} 条。历史暂不可用，可切换条数重试。"
+                        current.historyFailure != null -> "已读页面 ${current.messages.size} 条，历史不可用（可切换条数）"
                         current.messages.size < limit -> "本次读取到 ${current.messages.size} 条消息（含语音转写），将按实际内容回复。"
                         else -> ""
                     }
@@ -1641,7 +1709,7 @@ class ReplyHostUi(private val activity: Activity,
                     if (!verifyAccount()) { window.dismiss(); return@launch }
                     // 长按视频：先抽关键帧看一眼，拿到一句描述随提示词带上。
                     // 只发几张缩到 640 宽的 JPEG，不上传整段视频；失败不影响生成。
-                    val videoReady = run {
+                    val videoReady = if (textOnly) current else run {
                         // 抽帧要几百毫秒到一秒多，期间用户可能长按了另一条视频：写回前拿这个比对。
                         val requestedFocus = current.focusMessageId.takeIf { it > 0 } ?: targetFocusId
                         val isVideo = current.targetMedia == "视频" || current.targetMedia == "小视频"
@@ -1670,7 +1738,8 @@ class ReplyHostUi(private val activity: Activity,
                     }
                     // 长按图片时先让视觉模型看一句描述（同图只调用一次），
                     // 拿到就随提示词带上；失败不影响生成，退回「没取到内容」的措辞。
-                    val digested = if (videoReady.targetImageDataUri == null || videoReady.targetImageDigest != null) videoReady
+                    val digested = if (textOnly) videoReady
+                    else if (videoReady.targetImageDataUri == null || videoReady.targetImageDigest != null) videoReady
                     else {
                         state.text = "正在看这张${videoReady.targetMedia ?: "图片"}…"
                         state.setTextColor(theme.muted)

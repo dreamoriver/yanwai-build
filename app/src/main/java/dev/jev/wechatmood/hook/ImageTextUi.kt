@@ -74,7 +74,7 @@ internal class ImageTextUi(private val activity: Activity, private val talker: S
         loading = busy
         column.addView(busy, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) })
 
-        val copyButton = theme.action("复制全部", primary = true) { copyAll() }.apply {
+        val copyButton = kit.filled("复制全部") { copyAll() }.apply {
             isEnabled = false
             alpha = 0.5f
         }
@@ -85,14 +85,13 @@ internal class ImageTextUi(private val activity: Activity, private val talker: S
         retry = retryButton
         column.addView(retryButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
 
-        column.addView(theme.action("关闭", quiet = true) { dismiss() },
+        column.addView(kit.textAction("关闭") { dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
 
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.setCanceledOnTouchOutside(true)
-        dialog.setOnDismissListener { scope.cancel() }
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
         request()
     }
 

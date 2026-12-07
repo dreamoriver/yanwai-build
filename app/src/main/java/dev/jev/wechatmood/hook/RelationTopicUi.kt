@@ -71,7 +71,7 @@ internal class RelationTopicUi private constructor(
             (activity.resources.displayMetrics.heightPixels * 0.55f).toInt()).apply { addView(results) }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
         column.addView(loading)
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -83,8 +83,7 @@ internal class RelationTopicUi private constructor(
         }
         // 和关系温度面板一样，show 之前定宽度，否则会先按内容宽度露半屏再跳全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
-        dialog.setOnDismissListener { scope.cancel() }
+        kit.show(dialog) { scope.cancel() }
         request()
     }
 
@@ -231,7 +230,7 @@ internal class RelationTopicUi private constructor(
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
         }
         if (retry) {
-            results.addView(theme.action("重试", primary = true) { request(topics.orEmpty()) },
+            results.addView(kit.filled("重试") { request(topics.orEmpty()) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
         }
     }

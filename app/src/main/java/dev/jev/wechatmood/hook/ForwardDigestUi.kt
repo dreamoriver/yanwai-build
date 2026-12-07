@@ -85,7 +85,7 @@ internal class ForwardDigestUi(private val activity: Activity, private val messa
         loading = busy
         column.addView(busy, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
 
-        val copy = theme.action("复制", primary = true) {
+        val copy = kit.filled("复制") {
             if (result.isNotBlank()) {
                 (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(ClipData.newPlainText("聊天记录摘要", result))
@@ -100,8 +100,7 @@ internal class ForwardDigestUi(private val activity: Activity, private val messa
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.setCanceledOnTouchOutside(true)
-        dialog.setOnDismissListener { scope.cancel() }
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
         request(copy)
     }
 

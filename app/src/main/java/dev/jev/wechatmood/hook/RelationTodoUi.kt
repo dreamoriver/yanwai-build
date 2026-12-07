@@ -64,7 +64,7 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
             addView(listContainer)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -74,10 +74,9 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(ReplyMetrics.DIM)
         }
-        dialog.setOnDismissListener { scope.cancel() }
         // show 之前就定好宽度：放到 onShow 里设置会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
 
         val selected = talker
         MoodLog.i("RELATION_TODO_OPEN talker=${selected != null} group=${selected?.endsWith("@chatroom") == true}")
@@ -129,9 +128,16 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
         val overdue = timed.count { FactTimes.overdue(it.occurredAt, now) }
         val week = timed.count { dev.jev.wechatmood.reply.RelationTemperature.inWeek(it.occurredAt, now) }
         val parts = ArrayList<String>(3)
-        parts += if (timed.isEmpty()) "没有悬着的约定" else timed.size.toString() + " 条没落地"
+        if (timed.isEmpty()) {
+            // 一条都没有时这行整行收起：下面空状态已经说过了，两句话叠在标题下面说的是
+            // 同一件事，读者只会觉得这页很吵。
+            relationText.visibility = View.GONE
+            return
+        }
+        parts += timed.size.toString() + " 条没落地"
         if (overdue > 0) parts += "已过期 " + overdue
         if (week > 0) parts += "本周 " + week
+        relationText.visibility = View.VISIBLE
         relationText.text = parts.joinToString(" · ")
     }
 
@@ -167,23 +173,27 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
         }.sortedByDescending { it.updatedAt }.take(HANDLED_LIMIT)
 
         if (todos.isEmpty()) {
-            listContainer.addView(kit.body(if (group) "这个群还没有带时间的约定" else "这个联系人还没有带时间的约定"))
+            // 空状态只说一件事：现在没有带时间的约定，以及去哪儿让它们进来。
+            listContainer.addView(kit.body(
+                if (group) "这个群还没有带时间的约定" else "这个联系人还没有带时间的约定"))
             listContainer.addView(kit.caption(
-                if (group) "在「附加 · 群聊纪要」里点一次「整理一次」，之后群里说好的时间会自动进来"
-                else "打开一次「帮我回」会自动整理；也可以在抽屉里点「更新关系档案」"
-            ))
+                if (group) "在「群聊纪要」里点一次「整理一次」，群里说好的时间会自动进来"
+                else "打开一次「帮我回」会自动整理").apply {
+                setPadding(0, theme.dp(4), 0, 0)
+            })
         }
+        // 分组用微信设置页那套：一组一张卡、行间 1px 细线、组标题在卡片外。
         if (overdue.isNotEmpty()) {
-            listContainer.addView(kit.sectionLabel("已过期 ${overdue.size} 条"))
-            overdue.forEach { listContainer.addView(todoRow(it, overdue = true), rowParams()) }
+            val box = kit.group(listContainer, "已过期 ${overdue.size} 条")
+            overdue.forEach { kit.addRow(box, todoRow(it, overdue = true)) }
         }
         if (upcoming.isNotEmpty()) {
-            listContainer.addView(kit.sectionLabel("接下来 ${upcoming.size} 条"))
-            upcoming.forEach { listContainer.addView(todoRow(it, overdue = false), rowParams()) }
+            val box = kit.group(listContainer, "接下来 ${upcoming.size} 条")
+            upcoming.forEach { kit.addRow(box, todoRow(it, overdue = false)) }
         }
         if (handled.isNotEmpty()) {
-            listContainer.addView(kit.sectionLabel("已处理"))
-            handled.forEach { listContainer.addView(todoRow(it, overdue = false), rowParams()) }
+            val box = kit.group(listContainer, "已处理")
+            handled.forEach { kit.addRow(box, todoRow(it, overdue = false)) }
         }
     }
 
@@ -206,11 +216,11 @@ internal class RelationTodoUi(private val activity: Activity, private val talker
                 overdue -> append(" · 已过期")
             }
         }
+        // 行式排版：卡片底与行间分隔线由 kit.group/addRow 统一给，这里只管内容和点击。
+        // 原来每条自己画一张带边框的卡、再留 8dp 间距，几条之后就是一地便签。
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
-            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD,
-                if (overdue && !closed) theme.warning else theme.border)
+            setPadding(theme.dp(14), theme.dp(11), theme.dp(14), theme.dp(11))
             minimumHeight = theme.dp(ReplyMetrics.TAP)
             isClickable = true; isFocusable = true
             contentDescription = "$head，${fact.text}，点击更改状态"

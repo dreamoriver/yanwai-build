@@ -111,20 +111,22 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
 
         val actions = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, theme.dp(10), 0, theme.dp(4))
+            setPadding(0, theme.dp(8), 0, theme.dp(2))
         }
-        actions.addView(theme.action("整理一次", primary = true) { refresh() },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = theme.dp(8) })
-        actions.addView(theme.action("添加一条") { pickKind() }, LinearLayout.LayoutParams(0, -2, 1f))
+        // 两个按钮固定同高：一个是实心主按钮、一个是描边，等高才不会一高一低。
+        actions.addView(kit.filled("整理一次") { refresh() },
+            LinearLayout.LayoutParams(0, theme.dp(46), 1f).apply { rightMargin = theme.dp(8) })
+        actions.addView(theme.action("添加一条") { pickKind() },
+            LinearLayout.LayoutParams(0, theme.dp(46), 1f))
         column.addView(actions)
 
         column.addView(statusText)
         val scroll = PanelMaxScroll(activity, (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()).apply {
             addView(listContainer)
         }
-        column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
+        column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) })
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
 
         dialog.setContentView(root)
         dialog.window?.apply {
@@ -136,6 +138,8 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
         dialog.setOnDismissListener {
             addDialog?.dismiss()
             scope.cancel()
+            // 关掉档案后回到上一级（附加面板），而不是把人直接丢回聊天页。
+            PanelNav.closed()
         }
         // show 之前就定好宽度：放到 onShow 里设置会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -253,16 +257,18 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
                     else -> "这个联系人还没有档案"
                 }
             ))
-            listContainer.addView(kit.caption("点「整理一次」读最近聊天自动整理，或「添加一条」自己写"))
         }
         for (kind in RelationFact.KINDS) {
             val group = active.filter { it.kind == kind }.sortedByDescending { it.updatedAt }
             if (group.isEmpty()) continue
-            listContainer.addView(kit.sectionLabel("$kind · ${group.size} 条"))
+            // 一类一组卡片：组标题是「种类 · 条数」，行间细线由 kit.addRow 补。
+            val box = kit.group(listContainer, "$kind · ${group.size} 条")
             if (group.size > 1 && kind in RelationFacts.SINGLE_VALUE_KINDS) {
-                listContainer.addView(kit.caption("同类有多条，可能有一条已经过时，点开可以移出旧的"))
+                kit.addRow(box, kit.caption("同类有多条，可能有一条已经过时，点开可以移出旧的").apply {
+                    setPadding(theme.dp(14), theme.dp(9), theme.dp(14), theme.dp(9))
+                })
             }
-            group.forEach { listContainer.addView(factRow(it), rowParams()) }
+            group.forEach { kit.addRow(box, factRow(it)) }
         }
         if (removed.isNotEmpty()) {
             // 默认收起来，只占一行；移出去的东西不该继续占版面。
@@ -274,7 +280,10 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
                 setOnClickListener { removedExpanded = !removedExpanded; render() }
             }
             listContainer.addView(toggle)
-            if (removedExpanded) removed.forEach { listContainer.addView(factRow(it), rowParams()) }
+            if (removedExpanded) {
+                val box = kit.group(listContainer)
+                removed.forEach { kit.addRow(box, factRow(it)) }
+            }
         }
         if (done.isNotEmpty()) {
             val toggle = kit.sectionLabel(
@@ -285,7 +294,10 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
                 setOnClickListener { doneExpanded = !doneExpanded; render() }
             }
             listContainer.addView(toggle)
-            if (doneExpanded) done.forEach { listContainer.addView(factRow(it), rowParams()) }
+            if (doneExpanded) {
+                val box = kit.group(listContainer)
+                done.forEach { kit.addRow(box, factRow(it)) }
+            }
         }
         if (superseded.isNotEmpty()) {
             // 改期、换工作留下的旧说法：默认不展开，但能翻出来还原。
@@ -297,7 +309,10 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
                 setOnClickListener { supersededExpanded = !supersededExpanded; render() }
             }
             listContainer.addView(toggle)
-            if (supersededExpanded) superseded.forEach { listContainer.addView(factRow(it), rowParams()) }
+            if (supersededExpanded) {
+                val box = kit.group(listContainer)
+                superseded.forEach { kit.addRow(box, factRow(it)) }
+            }
         }
     }
 
@@ -325,10 +340,10 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
                 append(FactTimes.label(fact.occurredAt))
             }
         }
+        // 行式排版：卡片底与行间细线由 kit.group/addRow 统一给，行自己不再画边框。
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
-            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
+            setPadding(theme.dp(14), theme.dp(11), theme.dp(14), theme.dp(11))
             minimumHeight = theme.dp(ReplyMetrics.TAP)
             isClickable = true; isFocusable = true
             contentDescription = "${fact.kind}，${fact.text}，$note，点击操作"
@@ -564,7 +579,7 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
             addView(timeline)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -778,7 +793,7 @@ internal class RelationArchiveUi(private val activity: Activity, private val tal
         }
         val hint = kit.caption("")
         column.addView(hint)
-        column.addView(theme.action("保存", primary = true) {
+        column.addView(kit.filled("保存") {
             val body = text.text.toString().trim()
             when {
                 body.isEmpty() -> hint.text = "写一句再保存"

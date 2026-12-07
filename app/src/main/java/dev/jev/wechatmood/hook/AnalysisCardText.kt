@@ -11,7 +11,8 @@ import dev.jev.wechatmood.core.CardDisplaySettings
 
 object AnalysisCardText {
     fun format(mood: Mood, density: Float, availableWidth: Int, paint: android.graphics.Paint,
-        display: CardDisplaySettings = CardDisplaySettings()): CharSequence {
+        display: CardDisplaySettings = CardDisplaySettings(),
+        context: android.content.Context? = null): CharSequence {
         val emotions = EmotionIndicator.from(mood.emotions)
         val lines = AnalysisCardContent.lines(mood, display)
         val text = SpannableStringBuilder()
@@ -33,7 +34,9 @@ object AnalysisCardText {
             if (line.header) text.setSpan(StyleSpan(Typeface.BOLD), lineStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             line.label?.let { label ->
                 text.setSpan(StyleSpan(Typeface.BOLD), lineStart, lineStart + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                text.setSpan(ForegroundColorSpan(AnalysisPopupPalette.LABEL), lineStart, lineStart + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(ForegroundColorSpan(
+                    context?.let { AnalysisPopupPalette.label(it) } ?: 0xFF34C68F.toInt()),
+                    lineStart, lineStart + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         return text

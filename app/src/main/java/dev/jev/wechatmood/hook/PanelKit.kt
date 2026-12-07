@@ -20,6 +20,41 @@ import dev.jev.wechatmood.core.MoodLog
 internal enum class PanelTone { NEUTRAL, SUCCESS, WARNING, ERROR }
 
 /**
+ * 面板返回栈，只记一层：所有二级面板都是「一级 → 某个二级」，回到一级就够。
+ *
+ * 之前二级面板是另一个 Dialog 叠在上面，按返回键只关掉上层的，下层的对话框虽然还在，
+ * 但焦点和窗口状态都乱了，用户看到的就是「返回直接回了聊天页」。
+ * 现在二级面板关掉时统一通知这里，由一级面板把自己重新打开。
+ */
+internal object PanelNav {
+    private var returnTo: (() -> Unit)? = null
+    private var armedAt = 0L
+
+    /** 记录「二级关掉之后回到哪」，五分钟内有效，防止很久以后误触发。 */
+    fun arm(block: () -> Unit) {
+        returnTo = block
+        armedAt = System.currentTimeMillis()
+        dev.jev.wechatmood.core.MoodLog.i("PANEL_NAV_ARM")
+    }
+
+    fun disarm() {
+        returnTo = null
+    }
+
+    fun closed() {
+        val back = returnTo ?: return
+        if (System.currentTimeMillis() - armedAt > 5 * 60 * 1000L) {
+            returnTo = null
+            dev.jev.wechatmood.core.MoodLog.i("PANEL_NAV_EXPIRED")
+            return
+        }
+        returnTo = null
+        dev.jev.wechatmood.core.MoodLog.i("PANEL_NAV_RETURN")
+        runCatching(back)
+    }
+}
+
+/**
  * 微信内面板的共用零件：标题、说明、卡片、条目、胶囊按钮、底部选择器。
  *
  * 现有界面（附加面板、帮我回抽屉、分析卡）的数值本来就是一套，
@@ -47,8 +82,14 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
     /**
      * 只有宿主 Activity 还活着才能 show：界面正在结束或已销毁时弹窗会抛 BadTokenException，
      * 或者留下一个没人关的窗口。不可用时安全返回 false，不把异常抛给调用方。
+     *
+     * 注意 dismiss 监听只在这里设一次：以前 show() 先设一个、open() 又设一个，
+     * 后者把前者整个覆盖掉，返回栈的通知根本发不出去——这才是「返回直接回聊天页」的真凶。
+     *
+     * @param navReturn 这个弹窗是不是「一级面板」，关掉它要通知返回栈。
+     *   选项选择器、单行输入这类弹层传 false：它们是从面板里再弹出来的，关掉不该触发返回。
      */
-    private fun open(dialog: Dialog): Boolean {
+    private fun open(dialog: Dialog, onDismiss: (() -> Unit)? = null, navReturn: Boolean = false): Boolean {
         val host = activity
         if (host == null || host.isFinishing || host.isDestroyed) {
             MoodLog.w("PANEL_SHOW_SKIPPED no_activity")
@@ -57,7 +98,11 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
         }
         hookHost()
         dialogs += dialog
-        dialog.setOnDismissListener { dialogs.remove(dialog) }
+        dialog.setOnDismissListener {
+            dialogs.remove(dialog)
+            onDismiss?.invoke()
+            if (navReturn) PanelNav.closed()
+        }
         return runCatching {
             dialog.show()
             true
@@ -65,6 +110,16 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
             dialogs -= dialog
             MoodLog.w("PANEL_SHOW_FAILED " + it.javaClass.simpleName)
         }.getOrDefault(false)
+    }
+
+    /**
+     * 统一展示「一级/二级面板」：关掉时先跑调用方自己的清理（取消协程这类），再通知返回栈。
+     *
+     * 真正的 dismiss 监听只由 [open] 设一次，这里只把两件事交给它——
+     * 之前两层各设一次监听，后者覆盖前者，返回栈的通知永远发不出去。
+     */
+    fun show(dialog: Dialog, onDismiss: (() -> Unit)? = null) {
+        open(dialog, onDismiss, navReturn = true)
     }
 
     /** 界面销毁前统一收掉本 kit 打开的弹窗。 */
@@ -99,27 +154,59 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
         })
     }
 
-    /** 面板根：surface 底 + 面板圆角 + 细边框，和附加面板同款。 */
+    /** 面板根：surface 底 + 顶部圆角 + 一条拖拽条，和 M3 的 ModalBottomSheet 同形。 */
     fun root(): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = theme.shape(theme.surface, ReplyMetrics.RADIUS_PANEL, theme.border)
+        background = theme.sheetShape(theme.surface, ReplyMetrics.RADIUS_SHEET)
+        addView(handleBar(), LinearLayout.LayoutParams(-1, -2))
     }
 
-    /** 面板内边距，沿用 20dp 页边距。 */
+    /** 拖拽条：32×4 的圆角横条。贴底面板有它就不是"一页新界面"，而是可以下拉收掉的一层。 */
+    fun handleBar(): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(0, theme.dp(8), 0, theme.dp(2))
+        addView(View(context).apply {
+            background = theme.shape(theme.border, 2)
+        }, LinearLayout.LayoutParams(theme.dp(32), theme.dp(4)))
+    }
+
+    /** 面板内边距，沿用 20dp 页边距；底部留 10dp 就够，多留会把最后一排按钮挤出屏幕。 */
     fun content(root: LinearLayout): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(theme.dp(20), theme.dp(16), theme.dp(20), theme.dp(16))
+        setPadding(theme.dp(20), theme.dp(14), theme.dp(20), theme.dp(10))
         root.addView(this, LinearLayout.LayoutParams(-1, -2))
     }
 
-    fun heading(text: String): TextView = theme.label(text, ReplyMetrics.TEXT_TITLE, theme.ink, bold = true)
+    /**
+     * 面板标题：和「帮我回」抽屉同一个 20sp 粗体。
+     * 以前这里是 18sp、抽屉是 17sp，两处看起来不像一套。
+     */
+    fun heading(text: String): TextView = theme.label(text, 20f, theme.ink, bold = true).apply {
+        letterSpacing = 0.01f
+    }
+
+    /** 标题 + 一句副标题：副标题说清这一页干什么，比在标题里塞括号干净。 */
+    fun titleBlock(title: String, subtitle: String?): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(heading(title))
+        if (!subtitle.isNullOrBlank()) {
+            addView(theme.label(subtitle, ReplyMetrics.TEXT_CAPTION, theme.muted).apply {
+                setPadding(0, theme.dp(4), 0, 0)
+            })
+        }
+    }
 
     fun caption(text: String): TextView = theme.label(text, ReplyMetrics.TEXT_CAPTION, theme.muted)
 
-    /** 分区小标题：沿用分析卡的浅青加粗标签，让新窗口也有同一个识别度。 */
+    /**
+     * 分区小标题：11sp + 字距，用次要色。
+     * 原来是 12sp 主色加粗，一个面板里三四个分区就满屏绿标签，把真正的主操作盖掉了。
+     */
     fun sectionLabel(text: String): TextView =
-        theme.label(text, ReplyMetrics.TEXT_CAPTION, theme.accent, bold = true).apply {
-            setPadding(0, theme.dp(14), 0, theme.dp(4))
+        theme.label(text, 11f, theme.muted, bold = true).apply {
+            letterSpacing = 0.08f
+            setPadding(0, theme.dp(14), 0, theme.dp(6))
         }
 
     fun body(text: String, size: Float = ReplyMetrics.TEXT_BODY): TextView =
@@ -131,6 +218,39 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
         orientation = LinearLayout.VERTICAL
         setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
         background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
+    }
+
+    /**
+     * 微信设置页那种分组：组标题在卡片外（灰色小字），内容装进一张卡片，
+     * 组内每行之间自动补 1px 分隔线。
+     *
+     * 之前每个面板都是「一条一个圆角卡片 + 8dp 间距」，三五条之后看起来像一堆散落的便签，
+     * 而不是一组同类信息。微信的做法是：一组一张卡、行间细线、组间留白。
+     */
+    fun group(parent: LinearLayout, title: String? = null): LinearLayout {
+        if (!title.isNullOrBlank()) {
+            parent.addView(theme.label(title, 12f, theme.muted).apply {
+                setPadding(theme.dp(4), theme.dp(16), 0, theme.dp(6))
+            })
+        }
+        // 卡片本身不留内边距：行自己带 14dp 左右边距，再叠一层的话文字会被推到中间。
+        // 分隔线也只在内边距之内（微信的分隔线不顶到卡片边缘）。
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
+        }
+        parent.addView(box, LinearLayout.LayoutParams(-1, -2))
+        return box
+    }
+
+    /** 往分组卡片里加一行：除第一行外自动补分隔线。 */
+    fun addRow(box: LinearLayout, row: View) {
+        if (box.childCount > 0) {
+            box.addView(divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)).apply {
+                leftMargin = theme.dp(14); rightMargin = theme.dp(14)
+            })
+        }
+        box.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
     /** 条目行：主标题 + 说明 + 右箭头，整行可点，高度不低于 48dp。 */
@@ -187,12 +307,23 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
         return row
     }
 
-    /** 胶囊筛选按钮：和主按钮同高度，不再压到 34dp。 */
+    /** 胶囊筛选：和抽屉里的身份胶囊同一套（软底、12sp、胶囊圆角）。 */
     fun pill(label: String, onClick: () -> Unit): TextView =
+        theme.chip(label, onClick).apply {
+            // 筛选条是高频小控件：32dp 按 M3 chip 的规格，36dp 兼顾触控。
+            minHeight = theme.dp(36)
+            setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4))
+        }
+
+    /** 主操作按钮：实心主色 + 反色白字，全局唯一的「按这里」。 */
+    fun filled(label: String, onClick: () -> Unit): TextView = theme.filled(label, onClick)
+
+    /** 次级动作：纯文字，次要色。它们不该和主操作抢注意力。 */
+    fun textAction(label: String, onClick: () -> Unit): TextView =
         theme.action(label, quiet = true, onClick = onClick).apply {
-            textSize = ReplyMetrics.TEXT_CAPTION
-            minHeight = theme.dp(ReplyMetrics.TAP)
-            setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4))
+            setTextColor(theme.muted)
+            textSize = ReplyMetrics.TEXT_BODY
+            minHeight = theme.dp(40)
         }
 
     /** 状态行：文字永远是唯一的解释来源，颜色只是辅助。 */
@@ -222,15 +353,16 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
         }
     }
 
-    /** 选项行：48dp、卡片底、选中用主色描边。 */
+    /** 选项行：48dp。选中态用主色实心填充 + 反色字，比原来「浅底 + 主色描边」更明确。 */
     fun optionRow(label: String, selected: Boolean, onClick: () -> Unit): TextView {
-        val fill = if (selected) theme.soft else theme.card
-        val stroke = if (selected) theme.accent else theme.border
-        return theme.label(label, ReplyMetrics.TEXT_ITEM, if (selected) theme.accent else theme.ink).apply {
+        val fill = if (selected) theme.accent else theme.card
+        val stroke = if (selected) null else theme.border
+        return theme.label(label, ReplyMetrics.TEXT_ITEM, if (selected) theme.onAccent else theme.ink).apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = theme.dp(ReplyMetrics.TAP)
             setPadding(theme.dp(14), theme.dp(10), theme.dp(14), theme.dp(10))
             isClickable = true; isFocusable = true
+            if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
             background = RippleDrawable(ColorStateList.valueOf((theme.accent and 0x00ffffff) or 0x22000000),
                 theme.shape(fill, ReplyMetrics.RADIUS_CARD, stroke), theme.shape(theme.ink, ReplyMetrics.RADIUS_CARD))
             setOnClickListener { onClick() }
@@ -247,10 +379,10 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
             body.addView(optionRow(option, index == selected) {
                 dialog.dismiss()
                 onPick(index)
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
         }
-        body.addView(theme.action("取消", quiet = true) { dialog.dismiss() },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
+        body.addView(textAction("取消") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // 界面已经结束时不再弹窗：show() 会抛 BadTokenException，这里安全返回。
@@ -269,19 +401,20 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
             textSize = ReplyMetrics.TEXT_ITEM
             setTextColor(theme.ink)
             setHintTextColor(theme.muted)
-            setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
-            background = theme.shape(theme.card, ReplyMetrics.RADIUS_CARD, theme.border)
+            setPadding(theme.dp(12), theme.dp(12), theme.dp(12), theme.dp(12))
+            // 填充式输入框：和抽屉里的两个字段一致，卡片底上再画描边等于看不见边界。
+            background = theme.shape(theme.soft, ReplyMetrics.RADIUS_CARD)
             maxLines = 1
             setSingleLine(true)
         }
         column.addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
-        column.addView(theme.action("保存", primary = true) {
+        column.addView(filled("保存") {
             val text = field.text.toString().trim()
             dialog.dismiss()
             onConfirm(text)
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
-        column.addView(theme.action("取消", quiet = true) { dialog.dismiss() },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
+        column.addView(textAction("取消") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) })
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // 界面已经结束时不再弹窗：show() 会抛 BadTokenException，这里安全返回。
@@ -298,7 +431,7 @@ internal class PanelKit(private val context: Context, val theme: ReplyTheme = Re
             addView(body(message).apply { setTextIsSelectable(true) })
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(filled("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)

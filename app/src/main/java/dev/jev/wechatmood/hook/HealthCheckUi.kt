@@ -24,10 +24,8 @@ internal class HealthCheckUi(private val activity: Activity) {
         val dialog = kit.sheet()
         val root = kit.root()
         val column = kit.content(root)
-        column.addView(kit.heading("自检"))
-        column.addView(kit.caption("逐项确认言外在这个环境里能不能工作；✗ 的那一项下面写了原因").apply {
-            setPadding(0, theme.dp(4), 0, theme.dp(8))
-        })
+        column.addView(kit.titleBlock("自检", "逐项确认言外在这个环境里能不能工作；✗ 的那一项下面写了原因"),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(10) })
 
         val items = collect()
         val card = LinearLayout(activity).apply {
@@ -54,11 +52,11 @@ internal class HealthCheckUi(private val activity: Activity) {
             "。模型能不能连通要在设置页点「检测」，这里只查本地条件").apply {
             setPadding(0, theme.dp(8), 0, 0)
         })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
+        kit.show(dialog)
     }
 
     private fun collect(): List<Item> {

@@ -53,7 +53,7 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
         }
         paint.style = Paint.Style.FILL
         paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat().coerceAtLeast(1f),
-            0xC02B2D34.toInt(), 0xB8202229.toInt(), Shader.TileMode.CLAMP)
+            0xC0191E1B.toInt(), 0xB80F1311.toInt(), Shader.TileMode.CLAMP)
         canvas.drawRect(bounds, paint)
         paint.shader = null
         paint.color = 0x32E3E8F0; paint.style = Paint.Style.STROKE

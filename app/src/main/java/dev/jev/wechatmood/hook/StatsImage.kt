@@ -26,10 +26,11 @@ object StatsImage {
     /** 每 dp 的像素数：分享图和界面共用 360dp 宽度基准，圆角看起来才一致。 */
     private val DP = WIDTH / 360f
     // 固定深色配色，取值与 ReplyTheme 的深色一套相同；不跟随宿主主题。
-    private val BG = Color.parseColor("#111B17")
-    private val CARD = Color.parseColor("#1C2A24")
-    private val INK = Color.parseColor("#E1EEE6")
-    private val MUTED = Color.parseColor("#A6B9AF")
+    // 2.9.309 换色板时这里漏了，导出的分享图还是旧墨绿。
+    private val BG = Color.parseColor("#0F1311")
+    private val CARD = Color.parseColor("#191E1B")
+    private val INK = Color.parseColor("#E8EEEA")
+    private val MUTED = Color.parseColor("#96A49C")
     /** 长图的行高（px）与高度上下限：单张 bitmap 太大，低端机上会直接 OOM。 */
     private const val LINE = 40f
     private const val MIN_HEIGHT = 900

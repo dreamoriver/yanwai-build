@@ -46,7 +46,7 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
             addView(listContainer)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -57,11 +57,10 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
             setDimAmount(ReplyMetrics.DIM)
         }
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
 
         listContainer.addView(kit.body("正在读取…"))
         scope.launch { load() }
-        dialog.setOnDismissListener { scope.cancel() }
     }
 
     private suspend fun load() {
@@ -145,15 +144,13 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
         }
         val now = System.currentTimeMillis()
         var lastDay = ""
+        // 每天一组卡片：组标题是日期，组内行间细线由 kit.addRow 补。
+        // 原来是「跨天画一条分隔线 + 每行独立 2dp 间距」，一路滚下来全是碎行。
+        lateinit var box: LinearLayout
         entries.forEach { entry ->
             val day = dayLabel(entry.at, now)
             if (day != lastDay) {
-                if (lastDay.isNotEmpty()) {
-                    listContainer.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)).apply {
-                        topMargin = theme.dp(6)
-                    })
-                }
-                listContainer.addView(kit.sectionLabel(day))
+                box = kit.group(listContainer, day)
                 lastDay = day
             }
             val time = if (FactTimes.hasClock(entry.at)) FactTimes.formatLocal(entry.at, "HH:mm") else "全天"
@@ -165,7 +162,7 @@ internal class RelationTimelineUi(private val activity: Activity, private val ta
             } else {
                 kit.listRow(entry.text, entry.label + " · " + time, arrow = false) { }
             }
-            listContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(2) })
+            kit.addRow(box, row)
         }
         // 纪要是时间线的一路来源，读失败就明说这一段缺了，别让人以为这个人从来没转述过。
         if (digestsFailed) {

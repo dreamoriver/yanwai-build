@@ -51,13 +51,12 @@ internal class ConversationInboxUi(
         val line = kit.status("正在读本机聊天库…")
         status = line
         column.addView(line)
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.setOnDismissListener { scope.cancel() }
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
         load()
     }
 
@@ -97,7 +96,9 @@ internal class ConversationInboxUi(
             return
         }
         val now = System.currentTimeMillis()
-        rows.forEachIndexed { index, row ->
+        // 一组卡片：会话之间用细线分隔，不再每条一张独立小卡。
+        val box = kit.group(listContainer, "还没回复")
+        rows.forEach { row ->
             val name = names[row.talker]?.takeIf(String::isNotBlank)
                 ?: row.name.takeIf(String::isNotBlank)
                 ?: "未知会话"
@@ -108,12 +109,10 @@ internal class ConversationInboxUi(
                 if (row.unread > 0) append(" · ").append(row.unread).append(" 条未读")
                 append(" · ").append(row.preview)
             }
-            listContainer.addView(kit.itemRow(name, subtitle) {
+            kit.addRow(box, kit.listRow(name, subtitle) {
                 dialog?.dismiss()
                 val opened = RelationTodoActions.openTalker(activity, row.talker)
                 MoodLog.i("REPLY_INBOX_OPEN opened=" + opened + " talker=" + row.talker.hashCode())
-            }, LinearLayout.LayoutParams(-1, -2).apply {
-                if (index > 0) topMargin = theme.dp(6)
             })
         }
     }

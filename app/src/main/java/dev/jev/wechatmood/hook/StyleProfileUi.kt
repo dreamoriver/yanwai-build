@@ -75,11 +75,11 @@ internal class StyleProfileUi(private val activity: Activity, private val talker
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
 
         // 复制按钮在统计出来之前不可点：禁用态从 theme 里取灰色，不靠 toast 解释为什么按不动。
-        val copy = theme.action("复制摘要", primary = true) { copySummary() }.apply { isEnabled = false }
+        val copy = kit.filled("复制摘要") { copySummary() }.apply { isEnabled = false }
         copyAction = copy
         val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = theme.dp(8) })
-        actions.addView(theme.action("关闭", quiet = true) { dialog.dismiss() },
+        actions.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(0, -2, 1f))
         column.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
@@ -92,8 +92,7 @@ internal class StyleProfileUi(private val activity: Activity, private val talker
         }
         // show 之前就定好宽度：放到 onShow 里设置会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
-        dialog.setOnDismissListener { scope.cancel() }
+        kit.show(dialog) { scope.cancel() }
 
         if (talker.isBlank()) {
             render(Phase.NO_TALKER, null)

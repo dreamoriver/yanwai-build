@@ -37,14 +37,14 @@ internal class RelationOverviewUi(private val activity: Activity) {
         val root = kit.root()
         val column = kit.content(root)
         column.addView(kit.heading("关系总览"))
-        column.addView(kit.caption("所有会话的待办放在一起，按到期时间排；点一条进对应的聊天").apply {
+        column.addView(kit.caption("所有会话的待办，按到期时间排；点一条进对应聊天").apply {
             setPadding(0, theme.dp(4), 0, theme.dp(8))
         })
         val scroll = PanelMaxScroll(activity, (activity.resources.displayMetrics.heightPixels * 0.62f).toInt()).apply {
             addView(listContainer)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -56,11 +56,10 @@ internal class RelationOverviewUi(private val activity: Activity) {
         }
         // show 之前就定好宽度：放到 onShow 里会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
 
         listContainer.addView(kit.body("正在汇总…"))
         scope.launch { load() }
-        dialog.setOnDismissListener { scope.cancel() }
     }
 
     private suspend fun load() {
@@ -83,7 +82,7 @@ internal class RelationOverviewUi(private val activity: Activity) {
         listContainer.removeAllViews()
         if (rows.isEmpty()) {
             listContainer.addView(kit.body("还没有带时间的约定"))
-            listContainer.addView(kit.caption("在聊天里整理一次档案，或者手动加一条带时间的待办，这里就会汇总").apply {
+            listContainer.addView(kit.caption("整理一次档案，或手动加一条带时间的待办").apply {
                 setPadding(0, theme.dp(4), 0, 0)
             })
             return
@@ -107,17 +106,18 @@ internal class RelationOverviewUi(private val activity: Activity) {
     private fun section(title: String, rows: List<Pair<String, RelationFact>>, names: Map<String, String>,
         talkers: Map<String, String>, now: Long, bucket: Int) {
         if (rows.isEmpty()) return
-        listContainer.addView(kit.sectionLabel(title))
+        // 分组卡片：组标题在外，行之间由 kit.addRow 补细线。原来每行都是独立小卡 + 2dp 间距，
+        // 十几个会话排下来像一地便签。
+        val box = kit.group(listContainer, title)
         // 逾期和之后都从早到晚：逾期先看最早的，之后的按时间递增。
         val ordered = if (bucket == 0) rows.sortedBy { it.second.occurredAt } else rows
         ordered.forEach { (key, fact) ->
             val name = names[key] ?: "未命名会话"
             val whenText = if (bucket == 0) "已过 · " + FactTimes.label(fact.occurredAt, now)
                 else FactTimes.label(fact.occurredAt, now)
-            val row = kit.listRow(fact.text, name + " · " + whenText, arrow = true) {
+            kit.addRow(box, kit.listRow(fact.text, name + " · " + whenText) {
                 openChat(talkers[key], key)
-            }
-            listContainer.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(2) })
+            })
         }
     }
 

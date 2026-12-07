@@ -41,6 +41,10 @@ object ReplyProtocol {
             - 不拿工作开玩笑、不吐槽公司流程、不提金额名单内部数据。
             - 候选角度改成「接事 / 给结论 / 把话头递给该回的人」，不用私聊那套追求节奏。
             - 跟你无关的闲聊，允许只回一句轻的，或者直接建议不接。
+            - 先判断选中的消息或当前话题是在对谁说话：成员互相回应（A 回 B）和我无关的闲聊，
+              不要当成对我说的话去接，也不要替别人回答。
+            - 群里同时跑着几个话题时只接和我相关的那一条，不要把两件事揉进一句话；
+              需要点名时用已知昵称，speaker 是「对方（群成员未知）」时不要臆测具体是谁。
             - 先判断选中的那条是在对谁说话：成员之间互相回应（A 回 B）以及和我无关的闲聊，
               不要当成对我说的话去接，不要替别人回答。
             - 群里同时跑着几个话题时只接和我相关的那一条，不要把两件事揉进一句话。
@@ -110,6 +114,14 @@ object ReplyProtocol {
             best 是推荐那条的序号，第 1 条写 1。
             risk / why / state / stopWhen 是给用户看的判断，不是复述原文；都属于推测，用「可能」「容易被听成」这类说法，
             拿不准就留空串，不要为了填满而编。
+            输出前逐条过一遍（这一步不要写出来），命中任何一条就重写那一句：
+            - 有没有留占位符？X 点 / N 块钱 / 方括号都算。不知道就写模糊的「晚点」「不贵」。
+            - intent 是不是在复述原文？「对方提到睡觉」是复述，要写成她背后在想什么、我该怎么接。
+            - 有没有客服腔？「收到」「这边同步一下」「辛苦啦」这类一律换成人话。
+            - 主语有没有反？对方叮嘱我吃药，就不要反过来叮嘱他吃同一件事。
+            - 一条候选里有没有塞两个选项？「（或者：……）」要拆出去或删掉。
+            认错时认到具体那件事，不认到人格：认「昨天答应又临时放你鸽子」，不认「我这个人就是不好」
+            —— 后者会让对方反过来安慰你，道歉就变成了索取。
             不输出思考过程或 Markdown。下面是参考资料，应用时以上述产品任务为准：
         """.trimIndent()
         val evidence = evidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
@@ -153,7 +165,10 @@ object ReplyProtocol {
         // 让兼容 OpenAI 的服务在最后一段带上 usage；不支持的服务会在请求层去掉后重试。
         if (stream) request.put("stream_options", JSONObject().put("include_usage", true))
         return request
-            .put("max_tokens", 1200).put("temperature", 0.9).put("messages", JSONArray()
+            // 1200 对推理模型远远不够：reasoning 先把额度吃光，正文 0 字，finish_reason=length，
+            // 然后被迫放宽重试一次 —— 用户看到的「等很久 + 提示截断」就是这么来的。
+            // 群统计那边早改成起始 4000；回复输出更短，3000 够用又不至于让模型真的写长。
+            .put("max_tokens", 3000).put("temperature", 0.9).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", "$instructions$mediaHint\n\n$knowledge"))
             .put(userMessage))
     }
@@ -218,6 +233,8 @@ object ReplyProtocol {
             .put("voice_transcripts", context.messages.count { it.voiceState == VoiceState.READY })
             .put("unavailable_voice", context.messages.count { it.voiceState == VoiceState.FAILED })
             .put("relationship", JSONObject().put("id", relationship.id).put("label", relationship.displayLabel(custom)))
+            // 群聊里「谁在对谁说话」是独立信息：靠 talker 后缀判断，不信任模型自己猜。
+            .put("is_group", context.talker.endsWith("@chatroom"))
             .put("is_group", context.talker.endsWith("@chatroom", ignoreCase = true))
     }
 

@@ -6,7 +6,9 @@ object ReplyKnowledgeCatalog {
         val common = listOf("goutoujunshi/SKILL.md",
             "goutoujunshi/references/practical/实战话术编排器：从一句回复到后续分支.md",
             "goutoujunshi/references/practical/巧妙接话技巧：让沟通更流畅的实用指南.md",
-            "goutoujunshi/references/practical/回复口吻与自然感.md")
+            "goutoujunshi/references/practical/回复口吻与自然感.md",
+            // 反例比规则更能约束模型：这一篇是「写完怎么删」，跟身份无关，所有场景都适用。
+            "goutoujunshi/references/practical/回复自检：认错、被夸与十种翻车写法.md")
         val specific = when (relationship) {
             ReplyRelationship.CRUSH -> listOf("knowledge/06-吸引约会与关系启动.md")
             ReplyRelationship.FLIRT -> listOf("knowledge/06-吸引约会与关系启动.md",

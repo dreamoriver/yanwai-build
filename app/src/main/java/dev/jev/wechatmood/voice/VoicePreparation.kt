@@ -91,12 +91,18 @@ object VoicePreparation {
      * @param onPlan 本轮真正要调用原生转写的条数，给界面做进度分母。语音总条数和它无关：
      *   已有转写的不占额度，超过上限的也不会转。
      */
+    /**
+     * @param maxTranscripts 本轮最多真正调用几次原生转写。传 0 表示「只读文字」：
+     *   微信已保存的转写照用（不触发原生接口），其余语音直接标为未转写。
+     *   「帮我回」用它换速度：一条语音最多等 30 秒，三条就是 90 秒。
+     */
     suspend fun reply(context: ReplyContext, existing: suspend (VoiceSource) -> String? = { null },
         onPlan: (Int) -> Unit = {},
+        maxTranscripts: Int = MAX_CONTEXT_TRANSCRIPTS,
         transcribe: suspend (VoiceSource) -> String): ReplyContext {
         var budget = ReplyContext.MAX_CHARACTERS
         var trimmed = context.trimmed
-        var voiceBudget = MAX_CONTEXT_TRANSCRIPTS
+        var voiceBudget = maxTranscripts.coerceAtLeast(0)
         val transcripts = HashMap<Long, String>()
         for (message in context.messages) {
             currentCoroutineContext().ensureActive()
@@ -111,7 +117,7 @@ object VoicePreparation {
         // 计划转写条数必须在真正转写之前算：目标条先转，界面第一条语音就该有分母。
         // 规则与循环一致（已有转写跳过、目标条单独处理、上限 3 条），别拿语音总条数当分母。
         val planned = run {
-            var budget = MAX_CONTEXT_TRANSCRIPTS
+            var budget = maxTranscripts.coerceAtLeast(0)
             var count = 0
             if (focus?.voice != null && transcripts[focus.id] == null) { budget--; count++ }
             for (message in context.messages.asReversed()) {
@@ -139,7 +145,9 @@ object VoicePreparation {
                 message.voice == null -> message
                 transcripts[message.id] != null ->
                     message.copy(text = transcripts.getValue(message.id), voiceState = VoiceState.READY)
-                message.id == focus?.id -> message.copy(text = VoiceText.FAILED, voiceState = VoiceState.FAILED)
+                // 预算为 0 表示本轮压根没尝试，标 SKIPPED；标 FAILED 会让人以为微信转写坏了。
+                message.id == focus?.id && voiceBudget > 0 ->
+                    message.copy(text = VoiceText.FAILED, voiceState = VoiceState.FAILED)
                 voiceBudget <= 0 -> {
                     val rest = message.copy(text = SKIPPED_VOICE, voiceState = VoiceState.SKIPPED)
                     budget -= rest.text.length

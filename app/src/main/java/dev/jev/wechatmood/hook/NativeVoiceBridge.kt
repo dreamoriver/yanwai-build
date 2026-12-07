@@ -5,6 +5,7 @@ import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.voice.VoiceHostContract
 import dev.jev.wechatmood.voice.VoiceSource
+import dev.jev.wechatmood.voice.VoiceTextFix
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -140,10 +141,18 @@ object NativeVoiceBridge {
                         val text = withContext(Dispatchers.Main.immediate) {
                             contract.text.invoke(host, source.id, source.fileToken) as? String
                         }?.trim()
-                        if (!text.isNullOrBlank()) return@withTimeoutOrNull text
+                        if (!text.isNullOrBlank()) {
+                            val fixed = VoiceTextFix.apply(text)
+                            if (fixed != text) MoodLog.i("VOICE_TEXT_FIXED len=" + text.length + "->" + fixed.length)
+                            return@withTimeoutOrNull fixed
+                        }
                     }
                     val stored = withContext(Dispatchers.IO) { ReplyDatabaseHistory.voiceTextUnchecked(record) }
-                    if (!stored.isNullOrBlank() && state !in setOf("PreTransform", "Transforming")) return@withTimeoutOrNull stored
+                    if (!stored.isNullOrBlank() && state !in setOf("PreTransform", "Transforming")) {
+                        val fixed = VoiceTextFix.apply(stored)
+                        if (fixed != stored) MoodLog.i("VOICE_TEXT_FIXED len=" + stored.length + "->" + fixed.length + " src=db")
+                        return@withTimeoutOrNull fixed
+                    }
                     check(state != "NoTransform" || polls < 5) { "微信未能转写这条语音，可先播放确认文件可用后重试" }
                     polls++
                     // 300 -> 600 -> 900 -> 1200ms：30 秒内的轮询次数从 100 降到 30 出头。

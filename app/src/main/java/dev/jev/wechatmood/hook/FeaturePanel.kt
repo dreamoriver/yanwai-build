@@ -32,6 +32,8 @@ internal class FeaturePanel(
     private val onTodos: () -> Unit,
 ) {
     private val kit = PanelKit(activity)
+    /** 「更多工具」的展开状态：从二级面板返回时保持原样，不用重新点开。 */
+    private var moreExpandedLast = false
     private val theme = kit.theme
 
     private fun badgeView(): TextView = theme.label("", ReplyMetrics.TEXT_CAPTION, theme.accent, bold = true).apply {
@@ -67,14 +69,14 @@ internal class FeaturePanel(
         val dialog = Dialog(activity)
         val layer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val body = body()
-        body.addView(kit.heading("言外"))
-        body.addView(kit.caption(
+        body.addView(kit.handleBar(), LinearLayout.LayoutParams(-1, -2))
+        body.addView(kit.titleBlock("言外",
             when {
                 talker == null -> "当前聊天尚未识别，部分功能不可用"
                 talker.endsWith("@chatroom") -> "群聊 · 功能只在微信里生效"
                 else -> "私聊 · 功能只在微信里生效"
             }
-        ).apply { setPadding(0, theme.dp(4), 0, theme.dp(12)) })
+        ), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(14) })
 
         val group = talker?.endsWith("@chatroom") == true
         val current = talker
@@ -86,12 +88,22 @@ internal class FeaturePanel(
         // 那才是「内容太多」的来源：项数不多，是层级多。
         val main = card()
         var first = true
+        /**
+         * 打开二级面板：先关掉本面板，再打开二级；二级关掉后自动回到这里。
+         *
+         * 原来是两个 Dialog 叠着——按返回只关掉上层，下层虽然还在但窗口状态已经乱了，
+         * 用户看到的就是「返回直接回了聊天页」。改成关一级再开二级，返回由 PanelNav 接回。
+         */
+        fun openSecondary(action: () -> Unit) {
+            dialog.dismiss()
+            PanelNav.arm { if (!activity.isFinishing && !activity.isDestroyed) show() }
+            action()
+        }
         // keep：子面板盖在这一层上面，关掉子面板就回到这里；只有切回回复抽屉时才销毁。
         fun mainRow(title: String, subtitle: String, action: () -> Unit, badge: TextView? = null, keep: Boolean = true) {
             if (!first) main.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
             main.addView(kit.listRow(title, subtitle, badgeView = badge) {
-                if (!keep) dialog.dismiss()
-                action()
+                if (keep) openSecondary(action) else { dialog.dismiss(); action() }
             }, LinearLayout.LayoutParams(-1, -2))
             first = false
         }
@@ -114,7 +126,7 @@ internal class FeaturePanel(
         fun moreRow(title: String, subtitle: String, action: () -> Unit) {
             if (!firstMore) more.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
             more.addView(kit.listRow(title, subtitle) {
-                action()
+                openSecondary(action)
             }, LinearLayout.LayoutParams(-1, -2))
             firstMore = false
         }
@@ -144,8 +156,7 @@ internal class FeaturePanel(
             fun globalRow(title: String, subtitle: String, action: () -> Unit, keep: Boolean = true) {
                 if (!firstGlobal) g.addView(kit.divider(), LinearLayout.LayoutParams(-1, theme.dp(1).coerceAtLeast(1)))
                 g.addView(kit.listRow(title, subtitle) {
-                    if (!keep) dialog.dismiss()
-                    action()
+                    if (keep) openSecondary(action) else { dialog.dismiss(); action() }
                 }, LinearLayout.LayoutParams(-1, -2))
                 firstGlobal = false
             }
@@ -177,14 +188,20 @@ internal class FeaturePanel(
             moreContainer.addView(g, LinearLayout.LayoutParams(-1, -2))
         }
 
-        var moreExpanded = false
-        val moreToggle = theme.label("更多工具 ▾", ReplyMetrics.TEXT_BODY, theme.accent, bold = true).apply {
+        // 展开状态跨面板保留：从二级面板返回时不用重新点开「更多工具」。
+        var moreExpanded = moreExpandedLast
+        // 折叠开关是次要控件：原来用主色加粗居中，比页面标题还显眼。
+        val moreToggle = theme.label("", 13f, theme.muted).apply {
             gravity = Gravity.CENTER
-            setPadding(0, theme.dp(10), 0, theme.dp(10))
+            setPadding(0, theme.dp(12), 0, theme.dp(12))
+            text = if (moreExpanded) "收起 ▴" else "更多工具 ▾"
+            if (moreExpanded) {
+                if (main.childCount > 0) main.visibility = android.view.View.GONE
+                moreContainer.visibility = android.view.View.VISIBLE
+            }
             setOnClickListener {
                 moreExpanded = !moreExpanded
-                // 展开时把首屏那两张卡收起：两段内容叠起来会超过屏幕，
-                // 底部的「关闭」就被挤出去了（2.9.296 实测）。
+                moreExpandedLast = moreExpanded
                 if (main.childCount > 0) {
                     main.visibility = if (moreExpanded) android.view.View.GONE else android.view.View.VISIBLE
                 }
@@ -195,8 +212,8 @@ internal class FeaturePanel(
         body.addView(moreToggle, LinearLayout.LayoutParams(-1, -2))
         body.addView(moreContainer, LinearLayout.LayoutParams(-1, -2))
 
-        body.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(12) })
+        body.addView(kit.textAction("关闭") { dialog.dismiss() },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
         present(dialog, body, layer)
         if (factsAvailable && current != null) {
             refreshBadge(layer) { badge ->
@@ -208,8 +225,9 @@ internal class FeaturePanel(
 
     private fun body(): LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(theme.dp(20), theme.dp(16), theme.dp(20), theme.dp(20))
-        background = theme.shape(theme.surface, ReplyMetrics.RADIUS_PANEL, theme.border)
+        setPadding(theme.dp(20), theme.dp(6), theme.dp(20), theme.dp(14))
+        // 贴底面板：顶圆底直，和 M3 的 ModalBottomSheet 一致。
+        background = theme.sheetShape(theme.surface, ReplyMetrics.RADIUS_SHEET)
     }
 
     private fun card(): LinearLayout = LinearLayout(activity).apply {

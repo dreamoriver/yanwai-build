@@ -69,7 +69,7 @@ internal class DigestHistoryUi(private val activity: Activity, private val talke
             addView(listContainer)
         }
         column.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
-        column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+        column.addView(kit.textAction("关闭") { dialog.dismiss() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
 
         dialog.setContentView(root)
@@ -79,10 +79,9 @@ internal class DigestHistoryUi(private val activity: Activity, private val talke
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(ReplyMetrics.DIM)
         }
-        dialog.setOnDismissListener { scope.cancel() }
         // show 之前就定好宽度：放到 onShow 里设置会先按内容宽度露半屏，再跳成全宽。
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        dialog.show()
+        kit.show(dialog) { scope.cancel() }
 
         val selected = talker
         MoodLog.i("DIGEST_HISTORY_OPEN talker=" + (selected != null))
@@ -133,15 +132,16 @@ internal class DigestHistoryUi(private val activity: Activity, private val talke
             listContainer.addView(kit.caption("在聊天统计里点一次 AI 分析，结论会自动存到这里"))
             return
         }
-        items.forEach { digest ->
-            listContainer.addView(digestRow(digest), LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = theme.dp(8)
-            })
-        }
+        val box = kit.group(listContainer)
+        items.forEach { digest -> kit.addRow(box, digestRow(digest)) }
     }
 
     private fun digestRow(digest: StoredDigest): View {
-        val card = kit.card()
+        // 行式排版：卡片底与行间细线由 kit.group/addRow 统一给。
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(theme.dp(14), theme.dp(12), theme.dp(14), theme.dp(12))
+        }
         card.addView(theme.label(DigestArchive.stamp(digest.createdAt) + " · " + digest.rangeLabel,
             ReplyMetrics.TEXT_CAPTION, theme.muted))
         card.addView(theme.label(digest.text, ReplyMetrics.TEXT_BODY, theme.ink).apply {
@@ -345,7 +345,7 @@ internal class DigestHistoryUi(private val activity: Activity, private val talke
         if (report.count == 0) {
             column.addView(kit.body("这个区间还没有存下的纪要。先去「群里在聊什么」生成一次，结论会自动存进来。")
                 .apply { setPadding(0, theme.dp(8), 0, theme.dp(4)) })
-            column.addView(theme.action("关闭", primary = true) { dialog.dismiss() },
+            column.addView(kit.textAction("关闭") { dialog.dismiss() },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(10) })
         } else {
             column.addView(kit.caption(report.subtitle).apply { setPadding(0, theme.dp(4), 0, theme.dp(8)) })
@@ -360,7 +360,7 @@ internal class DigestHistoryUi(private val activity: Activity, private val talke
                 LinearLayout.LayoutParams(0, -2, 1f))
             actions.addView(theme.action("保存为图片", quiet = true) { saveReportImage(report, status) },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            actions.addView(theme.action("关闭", quiet = true) { dialog.dismiss() },
+            actions.addView(kit.textAction("关闭") { dialog.dismiss() },
                 LinearLayout.LayoutParams(0, -2, 1f))
             column.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8) })
         }
